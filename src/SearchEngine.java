@@ -23,15 +23,15 @@ public class SearchEngine {
     private final TextProcessor processor = new TextProcessor();
     private volatile EngineState state = new EngineState(List.of(), new InvertedIndex(), Map.of());
 
-    // A generation owns its index and byte arrays exclusively. Only the builder
-    // mutates them, before publication; readers never receive mutable internals.
+    // Only the builder mutates the candidate index, before publication.
+    // Each content value owns its original bytes and shares the ordered metadata.
     private static final class EngineState {
         private final List<Document> documents;
         private final InvertedIndex index;
-        private final Map<String, byte[]> indexedDocuments;
+        private final Map<String, IndexedContent> indexedDocuments;
 
         private EngineState(List<Document> documents, InvertedIndex index,
-                            Map<String, byte[]> indexedDocuments) {
+                            Map<String, IndexedContent> indexedDocuments) {
             this.documents = List.copyOf(documents);
             this.index = index;
             // Preserve the existing null-name lookup behavior (a missing document).
@@ -56,7 +56,7 @@ public class SearchEngine {
         // Build fresh structures so a failed read cannot leave a half-built index.
         List<Document> newDocuments = new ArrayList<>();
         InvertedIndex newIndex = new InvertedIndex();
-        Map<String, byte[]> newIndexedDocuments = new HashMap<>();
+        Map<String, IndexedContent> newIndexedDocuments = new HashMap<>();
         for (File file : files) {
             Path path = file.toPath();
             // Reject even dangling .txt symlinks rather than silently following or skipping them.
@@ -74,18 +74,23 @@ public class SearchEngine {
             }
             String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
             Document document = new Document(newDocuments.size() + 1, file.getName());
+            IndexedContent content = new IndexedContent(document, DocumentFormat.TXT, bytes, text);
             newDocuments.add(document);
             newIndex.addDocumentWithPositions(document, processor.tokenize(text));
-            newIndexedDocuments.put(document.getFilename(), bytes);
+            newIndexedDocuments.put(document.getFilename(), content);
         }
         state = new EngineState(newDocuments, newIndex, newIndexedDocuments);
     }
 
-    // Exact indexed-name lookup only. No paths are resolved and callers cannot modify stored bytes.
-    public byte[] getIndexedDocumentBytes(String filename) {
+    // Exact filename lookup within one published generation.
+    IndexedContent findIndexedContent(String exactName) {
         EngineState snapshot = state;
-        byte[] bytes = snapshot.indexedDocuments.get(filename);
-        return bytes == null ? null : bytes.clone();
+        return snapshot.indexedDocuments.get(exactName);
+    }
+
+    public byte[] getIndexedDocumentBytes(String filename) {
+        IndexedContent content = findIndexedContent(filename);
+        return content == null ? null : content.copyOriginalBytes();
     }
 
     public List<SearchResult> search(String query) {

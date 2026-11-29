@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 public class IndexedDocumentTests {
     private static int passed;
@@ -172,8 +173,193 @@ public class IndexedDocumentTests {
             check(invoke("parseDocumentName", "name=%252e%252e%252fsecret.txt").equals("%2e%2e%2fsecret.txt"), "Double decoding");
         });
         testSymlinks();
+        run("Indexed content associates metadata, format, bytes and text", IndexedDocumentTests::contentFields);
+        run("Indexed content rejects null inputs and invalid metadata", IndexedDocumentTests::invalidContent);
+        run("Indexed content protects both input and returned bytes", IndexedDocumentTests::contentOwnership);
+        run("TXT lookup preserves exact content and shares sorted search metadata", IndexedDocumentTests::fixedContent);
+        run("Fixed collection accepts TXT above the managed byte limit", IndexedDocumentTests::largeFixedContent);
+        run("Successful rebuild replaces coherent content and preserves captured values", IndexedDocumentTests::replacedContent);
+        run("Failed rebuild preserves published content and omits candidate postings", IndexedDocumentTests::failedContentRebuild);
+        run("Managed add, replace and delete publish coherent validated content", IndexedDocumentTests::managedContent);
         System.out.println("Total passed: " + passed + "; total failed: " + failed + "; total skipped: " + skipped);
         if (failed > 0) { System.exit(1); }
+    }
+
+    private static void contentFields() {
+        Document document = new Document(7, "notes.txt");
+        byte[] bytes = utf8("\ufeffjava\r\n");
+        String text = "java";
+        IndexedContent content = new IndexedContent(document, DocumentFormat.TXT, bytes, text);
+        check(content.document() == document, "Metadata identity changed");
+        check(content.format() == DocumentFormat.TXT, "Wrong format");
+        check(content.format().originalMediaType().equals("text/plain; charset=utf-8"), "Wrong TXT media type");
+        equalBytes(bytes, content.copyOriginalBytes());
+        check(content.extractedText().equals(text), "Extracted text changed");
+
+        IndexedContent empty = new IndexedContent(document, DocumentFormat.TXT, new byte[0], "");
+        equalBytes(new byte[0], empty.copyOriginalBytes());
+        check(empty.extractedText().isEmpty(), "Empty extracted text changed");
+    }
+
+    private static void invalidContent() throws Exception {
+        Document document = new Document(1, "notes.txt");
+        DocumentFormat txt = DocumentFormat.TXT;
+        byte[] empty = new byte[0];
+        expect(NullPointerException.class, () -> new IndexedContent(null, txt, empty, ""));
+        expect(NullPointerException.class, () -> new IndexedContent(document, null, empty, ""));
+        expect(NullPointerException.class, () -> new IndexedContent(document, txt, null, ""));
+        expect(NullPointerException.class, () -> new IndexedContent(document, txt, empty, null));
+        expect(NullPointerException.class, () -> new IndexedContent(new Document(1, null), txt, empty, ""));
+        expect(IllegalArgumentException.class, () -> new IndexedContent(new Document(0, "notes.txt"), txt, empty, ""));
+        expect(IllegalArgumentException.class, () -> new IndexedContent(new Document(-1, "notes.txt"), txt, empty, ""));
+    }
+
+    private static void contentOwnership() {
+        byte[] input = utf8("java");
+        IndexedContent content = new IndexedContent(new Document(1, "notes.txt"), DocumentFormat.TXT, input, "java");
+        input[0] = 'X';
+        byte[] first = content.copyOriginalBytes();
+        byte[] second = content.copyOriginalBytes();
+        check(first != second, "Repeated calls returned the same array");
+        equalBytes(utf8("java"), first);
+        first[0] = 'Y';
+        equalBytes(utf8("java"), second);
+        equalBytes(utf8("java"), content.copyOriginalBytes());
+    }
+
+    private static void fixedContent() throws Exception {
+        try (Fixture f = new Fixture()) {
+            String name = "Z.TXT";
+            String text = "\ufeffJava\r\n\u09ac\u09be\u0982\u09b2\u09be \ud83d\ude00\rPython\0Ruby\n";
+            f.write(name, utf8(text));
+            f.write("A.txt", new byte[0]);
+            f.write("paper.pdf", utf8("%PDF-1.7\nbinaryonly"));
+            f.write("draft.docx", new byte[] {0x50, 0x4b, 0x03, 0x04, (byte) 0xff});
+            check(f.engine.findIndexedContent(null) == null, "Empty generation lookup must return null");
+            f.build();
+
+            IndexedContent content = f.engine.findIndexedContent(name);
+            checkContent(content, name, 2, text);
+            checkContent(f.engine.findIndexedContent("A.txt"), "A.txt", 1, "");
+            equalBytes(content.copyOriginalBytes(), f.engine.getIndexedDocumentBytes(name));
+            for (String miss : new String[] {null, "missing.txt", "Z.txt", "paper.pdf", "draft.docx"}) {
+                check(f.engine.findIndexedContent(miss) == null, "Unexpected content for " + miss);
+            }
+            check(f.engine.getDocumentCount() == 2 && f.engine.search("binaryonly").isEmpty(), "Non-TXT file indexed");
+            check(f.engine.getUniqueTermCount() == 3 && f.engine.getTotalTokens() == 3, "ASCII token counts changed");
+            check(f.engine.getPositionalPostings("java").equals(Map.of(2, List.of(0))), "BOM affected Java position");
+            check(f.engine.getPositionalPostings("python").equals(Map.of(2, List.of(1))), "Python position changed");
+            check(f.engine.getPositionalPostings("ruby").equals(Map.of(2, List.of(2))), "NUL must separate tokens");
+            check(f.engine.search("java").getFirst().getDocument() == content.document(), "Search metadata is not shared");
+            check(f.engine.searchPhrase("python ruby").getFirst() == content.document(), "Phrase metadata is not shared");
+        }
+    }
+
+    private static void largeFixedContent() throws Exception {
+        try (Fixture f = new Fixture()) {
+            String text = " ".repeat(DocumentStore.DEFAULT_MAX_DOCUMENT_BYTES) + "java";
+            f.write("large.txt", utf8(text));
+            f.build();
+            checkContent(f.engine.findIndexedContent("large.txt"), "large.txt", 1, text);
+            check(f.engine.search("java").size() == 1, "Term beyond the managed byte limit was lost");
+        }
+    }
+
+    private static void replacedContent() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.write("notes.txt", utf8("oldterm\r\n"));
+            f.build();
+            IndexedContent old = f.engine.findIndexedContent("notes.txt");
+
+            f.write("notes.txt", utf8("\ufeffnewterm\n"));
+            f.build();
+            IndexedContent current = f.engine.findIndexedContent("notes.txt");
+            check(current != old, "Rebuild reused the previous content value");
+            checkContent(current, "notes.txt", 1, "\ufeffnewterm\n");
+            checkContent(old, "notes.txt", 1, "oldterm\r\n");
+            check(f.engine.search("oldterm").isEmpty(), "Old term is still searchable");
+            check(f.engine.search("newterm").getFirst().getDocument() == current.document(), "New term or metadata missing");
+        }
+    }
+
+    private static void failedContentRebuild() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.write("a.txt", utf8("published\n"));
+            f.build();
+            IndexedContent published = f.engine.findIndexedContent("a.txt");
+
+            f.write("a.txt", utf8("replacement"));
+            f.write("b.txt", utf8("candidate"));
+            f.write("z.txt", new byte[] {(byte) 0xc3, 0x28});
+            expect(IOException.class, f::build);
+
+            check(f.engine.findIndexedContent("a.txt") == published, "Failed rebuild replaced published content");
+            checkContent(published, "a.txt", 1, "published\n");
+            check(f.engine.findIndexedContent("b.txt") == null && f.engine.findIndexedContent("z.txt") == null,
+                    "Failed rebuild published candidate content");
+            check(f.engine.getDocumentCount() == 1 && f.engine.search("published").size() == 1,
+                    "Failed rebuild changed the published index");
+            check(f.engine.search("replacement candidate").isEmpty(), "Failed rebuild published candidate postings");
+        }
+    }
+
+    private static void managedContent() throws Exception {
+        String name = "managed.TXT";
+        try (Fixture f = new Fixture()) {
+            // Track the store's private paths for cleanup after the store closes.
+            Path work = f.folder.resolve(".iit-store");
+            f.owned.addAll(List.of(work, work.resolve("lock"), work.resolve("next"),
+                    work.resolve("previous"), f.folder.resolve(name)));
+            try (DocumentStore store = new DocumentStore(f.folder)) {
+                SearchEngine engine = store.getSearchEngine();
+                String addedText = "\ufeffmanagedfirst\r\n";
+                store.add(name, utf8(addedText));
+                IndexedContent added = engine.findIndexedContent(name);
+                checkContent(added, name, 1, addedText);
+                check(engine.search("managedfirst").getFirst().getDocument() == added.document(), "Add search metadata differs");
+
+                String replacementText = "managedsecond\n";
+                store.replace(name, utf8(replacementText));
+                IndexedContent replaced = engine.findIndexedContent(name);
+                checkContent(replaced, name, 1, replacementText);
+                checkContent(added, name, 1, addedText);
+                equalBytes(replaced.copyOriginalBytes(), engine.getIndexedDocumentBytes(name));
+                check(engine.search("managedfirst").isEmpty() && engine.search("managedsecond").size() == 1,
+                        "Replacement left stale or missing terms");
+
+                expect(IllegalArgumentException.class, () -> store.replace(name, utf8("nul\0content")));
+                expect(IllegalArgumentException.class, () -> store.replace(name, new byte[] {(byte) 0xc3, 0x28}));
+                expect(IllegalArgumentException.class, () -> store.replace(name,
+                        utf8(" ".repeat(DocumentStore.DEFAULT_MAX_DOCUMENT_BYTES + 1))));
+                check(engine.findIndexedContent(name) == replaced, "Rejected replacement changed the generation");
+                equalBytes(utf8(replacementText), Files.readAllBytes(f.folder.resolve(name)));
+
+                store.delete(name);
+                check(engine.findIndexedContent(name) == null && engine.getIndexedDocumentBytes(name) == null,
+                        "Deleted content is still accessible");
+                check(engine.search("managedsecond").isEmpty(), "Deleted term is still searchable");
+                checkContent(replaced, name, 1, replacementText);
+            }
+        }
+    }
+
+    private static void checkContent(IndexedContent content, String name, int id, String text) {
+        check(content != null, "Missing indexed content for " + name);
+        check(content.document().getFilename().equals(name), "Wrong indexed filename");
+        check(content.document().getId() == id, "Wrong document ID for " + name);
+        check(content.format() == DocumentFormat.TXT, "Wrong format for " + name);
+        check(content.extractedText().equals(text), "Wrong extracted text for " + name);
+        equalBytes(utf8(text), content.copyOriginalBytes());
+    }
+
+    private static void expect(Class<? extends Exception> type, TestCase test) throws Exception {
+        try {
+            test.run();
+        } catch (Exception error) {
+            if (type.isInstance(error)) { return; }
+            throw error;
+        }
+        throw new AssertionError("Expected " + type.getSimpleName());
     }
 
     private static Object invoke(String name, String input) throws Exception {
