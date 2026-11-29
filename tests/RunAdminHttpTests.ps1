@@ -1,36 +1,27 @@
 # Compile first. Uses an owned temporary working directory, never data/managed in the checkout.
+param(
+    [string] $ClassPath = 'out\app',
+    [string] $TestClassPath = $ClassPath
+)
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
-$javaPath = 'C:\Program Files\Eclipse Adoptium\jdk-25.0.3.9-hotspot\bin\java.exe'
-$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-$classPath = Join-Path $repoRoot 'out\app'
+. (Join-Path $PSScriptRoot 'HttpRunnerSupport.ps1')
+$javaPath = Join-Path (Get-IitTestJdkHome) 'bin\java.exe'
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
+$applicationClasses = Resolve-HttpTestClassPath $repoRoot $ClassPath
+$testClasses = Resolve-HttpTestClassPath $repoRoot $TestClassPath
 $fixtureParent = Join-Path $repoRoot 'out\verification-temp'
 $fixture = Join-Path $fixtureParent ('admin-http-' + [Guid]::NewGuid().ToString('N'))
 $token = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
 $script:cleanupAllowed = $true
 
-function Assert-FreePort {
-    $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
-    if (@($listeners | Where-Object { $_.Port -eq 8080 }).Count) {
-        throw 'Port 8080 is occupied. No existing process will be stopped.'
-    }
-}
-
-function Read-OwnedIdentity($Process, [string] $MainClass) {
-    $identity = Get-CimInstance Win32_Process -Filter "ProcessId = $($Process.Id)"
-    if ($null -eq $identity -or $identity.ExecutablePath -ne $javaPath -or
-        -not $identity.CommandLine.Contains($classPath) -or
-        $identity.CommandLine -notmatch ('\s' + [regex]::Escape($MainClass) + '(?:\s|$)')) {
-        throw 'Process identity mismatch; no process will be stopped.'
-    }
-    return $identity
-}
-
 function Invoke-OwnedJava([string] $MainClass, [AllowNull()] [string] $Credential, [int] $TimeoutSeconds) {
     Assert-FreePort
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.FileName = $javaPath
-    $info.Arguments = '-cp "' + $classPath + '" ' + $MainClass
+    $launchClassPath = if ($MainClass -eq 'SearchServer') { $applicationClasses } else { $testClasses }
+    $info.Arguments = '-cp "' + $launchClassPath + '" ' + $MainClass
     if ($MainClass -eq 'SearchServer') { $info.Arguments += ' --managed' }
     $info.WorkingDirectory = $fixture
     $info.UseShellExecute = $false
@@ -47,7 +38,7 @@ function Invoke-OwnedJava([string] $MainClass, [AllowNull()] [string] $Credentia
     $stderr = $process.StandardError.ReadToEndAsync()
     try {
         if ($MainClass -eq 'AdminHttpTests') {
-            Read-OwnedIdentity $process $MainClass | Out-Null
+            Read-OwnedIdentity $process | Out-Null
             Write-Host "Owned administrative test JVM PID=$($process.Id); executable=$javaPath"
         }
         # The normal path exits itself. Timeout cleanup is permitted only after identity checks.
@@ -63,7 +54,7 @@ function Invoke-OwnedJava([string] $MainClass, [AllowNull()] [string] $Credentia
         return [pscustomobject]@{ Code = $process.ExitCode; Output = $output; ErrorText = $errorText }
     } finally {
         if (-not $process.HasExited) {
-            Read-OwnedIdentity $process $MainClass | Out-Null
+            Read-OwnedIdentity $process | Out-Null
             $listeners = @(Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue)
             foreach ($listener in $listeners) {
                 if ($listener.OwningProcess -ne $process.Id -or $listener.LocalAddress -ne '127.0.0.1') {

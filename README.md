@@ -532,10 +532,10 @@ Managed ingestion does not authorize access to confidential institutional files.
 - IntelliJ IDEA, Git, and GitHub.
 
 Core IR algorithms and data structures are implemented manually to make their
-behavior explainable and evaluable for SPL-1. No Lucene, Elasticsearch, Solr,
-or other ready-made search-engine core is used. There are no external Java
-dependencies, Maven/Gradle configuration, or JUnit dependency in the current
-prototype.
+behavior explainable and evaluable for SPL-1. Phase 6B.0 uses a pinned Maven
+build and resolves Apache PDFBox for future work. The application still loads
+TXT only. Regression tests are standalone Java mains, PowerShell scripts, and
+Node.js tests.
 
 ## Repository structure
 
@@ -624,10 +624,26 @@ test evidence. Manual #15 was integrated in Part 1; its dated checkpoint remains
 
 ## Build, run, and test
 
+The recommended build uses the Maven Wrapper with Temurin 25. From the
+repository root in Windows PowerShell, run the full build and regression with:
+
+```powershell
+powershell.exe -NoProfile -File .\tests\RunFullRegression.ps1
+# After the first successful online run:
+powershell.exe -NoProfile -File .\tests\RunFullRegression.ps1 -Offline
+```
+
+The first run needs access to Maven Central. The [Phase 6B.0 build and
+dependency guide](docs/PHASE_6B0_BUILD_AND_DEPENDENCY_GUIDE.md) gives the
+Maven compile and launch commands, classpaths, dependency evidence, and
+manual IntelliJ import steps.
+
+### Legacy direct javac build
+
 Use PowerShell from the repository root. The commands below use one explicit
 JDK for compilation and execution, avoiding the previously observed Java 8
-launcher on `PATH`. Change the JDK path if your installation differs. This
-project's verified toolchain is JDK 25; no dependency installation is needed.
+launcher on `PATH`. Change the JDK path if your installation differs. The
+Phase 6B.0 Java source still compiles directly with JDK 25.
 
 ```powershell
 # Run from your repository root.
@@ -829,9 +845,10 @@ local prototype, not production LAN security.
 
 ### Complete HTTP and browser-client regressions
 
-After compiling, stop any server you launched before running the managed HTTP
-runner from the repository root. It now also runs the dedicated showcase HTTP
-suite, while retaining every original six/nine-file test:
+The Maven full-regression runner invokes these same suites. The commands below
+also work after the legacy `out/app` build. Stop any server you launched before
+running from the repository root. The fixed-collection runner covers the
+showcase and both original collections.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\RunHttpIntegrationTests.ps1

@@ -1,28 +1,22 @@
 # Compile first. Runs all three fixed collections on port 8080 and stops only its own servers.
+param([string] $ClassPath = 'out\app')
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
-$javaPath = 'C:\Program Files\Eclipse Adoptium\jdk-25.0.3.9-hotspot\bin\java.exe'
-
-function Assert-FreePort {
-    $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
-    if (@($listeners | Where-Object { $_.Port -eq 8080 }).Count) {
-        throw 'Port 8080 is occupied. No existing process will be stopped.'
-    }
+. (Join-Path $PSScriptRoot 'HttpRunnerSupport.ps1')
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
+if ((Get-Location).ProviderPath -ne $repoRoot) {
+    throw 'Run fixed collection HTTP tests from the repository root.'
 }
-
-function Read-OwnedIdentity($Process) {
-    $identity = Get-CimInstance Win32_Process -Filter "ProcessId = $($Process.Id)"
-    if ($identity.ExecutablePath -ne $javaPath -or $identity.CommandLine -notmatch '\-cp out\\app SearchServer(?: |$)') {
-        throw 'Process identity mismatch; no process will be stopped.'
-    }
-    return $identity
-}
+$javaPath = Join-Path (Get-IitTestJdkHome) 'bin\java.exe'
+$resolvedClassPath = Resolve-HttpTestClassPath $repoRoot $ClassPath
 
 function Start-TestProcess([string] $Arguments) {
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.FileName = $javaPath
-    $info.Arguments = "-cp out\app SearchServer $Arguments"
-    $info.WorkingDirectory = (Get-Location).Path
+    $info.Arguments = '-cp "' + $resolvedClassPath + '" SearchServer'
+    if ($Arguments) { $info.Arguments += ' ' + $Arguments }
+    $info.WorkingDirectory = $repoRoot
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
@@ -85,8 +79,9 @@ foreach ($collection in @('default', 'phrase-demo', 'showcase')) {
             } catch { Start-Sleep -Milliseconds 100 }
         }
         if (-not $ready) { throw 'Server did not become ready' }
-        $listener = Get-NetTCPConnection -LocalPort 8080 -State Listen
-        if ($listener.OwningProcess -ne $process.Id -or $listener.LocalAddress -ne '127.0.0.1') { throw 'Unexpected listener ownership or binding' }
+        $listeners = @(Get-NetTCPConnection -LocalPort 8080 -State Listen)
+        if ($listeners.Count -ne 1 -or $listeners[0].OwningProcess -ne $process.Id -or
+            $listeners[0].LocalAddress -ne '127.0.0.1') { throw 'Unexpected listener ownership or binding' }
         if ($collection -eq 'default') {
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\HttpSmokeTests.ps1
             if ($LASTEXITCODE -ne 0) { throw 'Original HTTP suite failed' }
