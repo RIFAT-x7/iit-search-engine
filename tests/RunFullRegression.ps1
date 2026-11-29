@@ -86,7 +86,8 @@ try {
     $testPath = Resolve-HttpTestClassPath $repoRoot "target\test-classes;$appPath"
     $temp = (New-Item -ItemType Directory -Path (Join-Path $target 'regression-temp')).FullName
     foreach ($suite in 'BaselineTests', 'PositionalIndexTests', 'PhraseSearchTests', 'BooleanSearchTests',
-            'TopKSearchTests', 'ShowcaseCorpusTests', 'IndexedDocumentTests', 'RuntimeRebuildTests', 'ManagedDocumentTests') {
+            'TopKSearchTests', 'ShowcaseCorpusTests', 'IndexedDocumentTests', 'RuntimeRebuildTests', 'ManagedDocumentTests',
+            'PdfTextExtractorTests') {
         Write-Host "Java suite $suite"
         & $java "-Djava.io.tmpdir=$temp" -cp $testPath $suite
         if ($LASTEXITCODE -ne 0) { throw "Java suite failed: $suite" }
