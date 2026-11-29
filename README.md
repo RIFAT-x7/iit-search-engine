@@ -532,10 +532,10 @@ Managed ingestion does not authorize access to confidential institutional files.
 - IntelliJ IDEA, Git, and GitHub.
 
 Core IR algorithms and data structures are implemented manually to make their
-behavior explainable and evaluable for SPL-1. Phase 6B.0 uses a pinned Maven
-build and resolves Apache PDFBox for future work. The application still loads
-TXT only. Regression tests are standalone Java mains, PowerShell scripts, and
-Node.js tests.
+behavior explainable and evaluable for SPL-1. The pinned Maven build uses
+Apache PDFBox for the isolated PDF extractor and resolves Apache POI for future
+DOCX and XLSX work. The running application still loads TXT only. Regression
+tests are standalone Java mains, PowerShell scripts, and Node.js tests.
 
 ## Repository structure
 
@@ -624,7 +624,7 @@ test evidence. Manual #15 was integrated in Part 1; its dated checkpoint remains
 
 ## Build, run, and test
 
-The recommended build uses the Maven Wrapper with Temurin 25. From the
+The current build uses the Maven Wrapper with Temurin 25. From the
 repository root in Windows PowerShell, run the full build and regression with:
 
 ```powershell
@@ -633,34 +633,32 @@ powershell.exe -NoProfile -File .\tests\RunFullRegression.ps1
 powershell.exe -NoProfile -File .\tests\RunFullRegression.ps1 -Offline
 ```
 
-The first run needs access to Maven Central. The [Phase 6B.0 build and
-dependency guide](docs/PHASE_6B0_BUILD_AND_DEPENDENCY_GUIDE.md) gives the
-Maven compile and launch commands, classpaths, dependency evidence, and
-manual IntelliJ import steps.
+The first run needs access to Maven Central. The [Phase 6C.0 Apache POI guide](docs/PHASE_6C0_APACHE_POI_DEPENDENCY_GUIDE.md)
+records the dependency graph, integrity checks, and current build commands.
+The [Phase 6B.0 guide](docs/PHASE_6B0_BUILD_AND_DEPENDENCY_GUIDE.md) records
+the Wrapper and PDFBox foundation and the manual IntelliJ import steps.
 
-### Legacy direct javac build
+### Maven launch classpaths
 
-Use PowerShell from the repository root. The commands below use one explicit
-JDK for compilation and execution, avoiding the previously observed Java 8
-launcher on `PATH`. Change the JDK path if your installation differs. The
-Phase 6B.0 Java source still compiles directly with JDK 25.
+After a successful Maven build, set up these variables from the repository
+root in the PowerShell console you will use to launch the application or tests.
 
 ```powershell
-# Run from your repository root.
 $projectJdk = 'C:\Program Files\Eclipse Adoptium\jdk-25.0.3.9-hotspot'
-& "$projectJdk\bin\javac.exe" -version
-& "$projectJdk\bin\java.exe" -version
-& "$projectJdk\bin\javac.exe" -encoding UTF-8 -d out\app src\*.java tests\*.java
-if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
+$java = Join-Path $projectJdk 'bin\java.exe'
+$dependencies = (Get-Content -Raw -LiteralPath 'target\runtime-classpath.txt').Trim()
+$appClasspath = "$((Resolve-Path -LiteralPath 'target\classes').Path);$dependencies"
+$testClasspath = "$((Resolve-Path -LiteralPath 'target\test-classes').Path);$appClasspath"
 ```
 
-Compile successfully before running the following commands. Classes are written
-only to ignored `out/app`; the existing source and sample documents are unchanged.
+Phase 6B.0 verified dependency-free direct `javac` compilation on that earlier
+source. Current all-source compilation requires PDFBox because Phase 6B.1 added
+PDFBox imports. Use the Maven build for this checkout.
 
 ### CLI
 
 ```powershell
-& "$projectJdk\bin\java.exe" -cp out\app Main
+& $java -cp $appClasspath Main
 ```
 
 The CLI builds from relative folder `data`, so keep the repository root as the
@@ -674,22 +672,16 @@ there is no CLI Top-K selector.
 ### Java regression tests
 
 ```powershell
-# Keep temporary fixtures in the existing ignored output directory.
-New-Item -ItemType Directory -Force -Path out\verification-temp | Out-Null
-$verificationTemp = Join-Path (Get-Location).Path 'out\verification-temp'
-foreach ($suite in @('BaselineTests', 'PositionalIndexTests', 'PhraseSearchTests', 'BooleanSearchTests', 'TopKSearchTests', 'IndexedDocumentTests', 'RuntimeRebuildTests', 'ManagedDocumentTests', 'ShowcaseCorpusTests')) {
-    & "$projectJdk\bin\java.exe" "-Djava.io.tmpdir=$verificationTemp" -cp out\app $suite
-    if ($LASTEXITCODE -ne 0) { throw "Java suite failed: $suite" }
-}
+# Example standalone suite after Maven compilation.
+$verificationTemp = (New-Item -ItemType Directory -Force -Path out\verification-temp).FullName
+& $java "-Djava.io.tmpdir=$verificationTemp" -cp $testClasspath PdfTextExtractorTests
+if ($LASTEXITCODE -ne 0) { throw 'PDF extraction suite failed' }
 ```
 
-Recorded passes are 7, 13, 18, 22, 26, 14, 19, 40 and 18 respectively:
-**177 Java passes**, with two separately skipped symlink fixtures when Windows denies creation.
-The skipped fixture is not a pass. Checks use explicit `AssertionError`s, so `-ea`
-is unnecessary. Temporary fixtures are separate from data and cleaned up by the
-harnesses; corpus-specific tests read the existing six- and nine-file collections.
-`AdminHttpTests` is compiled here but must run through its isolated PowerShell
-runner below, rather than against production `data/managed/`.
+The earlier direct-javac checkpoint recorded **177 Java passes** and two
+Windows symlink privilege skips. The current Maven regression runner executes
+the complete set of Java suites, including the isolated PDF extractor tests.
+It exercises `AdminHttpTests` through its isolated PowerShell runner.
 
 ### HTTP server
 
@@ -698,7 +690,7 @@ Check port 8080 before starting one server in its own console:
 ```powershell
 $listeners = @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object { $_.Port -eq 8080 })
 if ($listeners.Count) { throw 'Port 8080 occupied; identify its owner. Do not stop an unknown process.' }
-& "$projectJdk\bin\java.exe" -cp out\app SearchServer
+& $java -cp $appClasspath SearchServer
 ```
 
 Keep the repository root as the working directory: `data` and all six fixed
@@ -709,9 +701,9 @@ successful startup. An index or web-file loading failure prevents startup.
 Alternatively, start only the nine-document collection instead of the default:
 
 ```powershell
-& "$projectJdk\bin\java.exe" -cp out\app SearchServer --phrase-demo
+& $java -cp $appClasspath SearchServer --phrase-demo
 # Or, after stopping your own server, select the optional showcase:
-& "$projectJdk\bin\java.exe" -cp out\app SearchServer --showcase
+& $java -cp $appClasspath SearchServer --showcase
 ```
 
 Its startup log identifies `data/phrase_samples` and 9 documents. Run one server
@@ -797,7 +789,7 @@ $env:IIT_SEARCH_ADMIN_TOKEN = [BitConverter]::ToString($adminTokenBytes).Replace
 [Array]::Clear($adminTokenBytes, 0, $adminTokenBytes.Length)
 # Optional on a trusted local desktop: copy for pasting into the password field.
 Set-Clipboard -Value $env:IIT_SEARCH_ADMIN_TOKEN
-try { & "$projectJdk\bin\java.exe" -cp out\app SearchServer --managed }
+try { & $java -cp $appClasspath SearchServer --managed }
 finally { Remove-Item Env:\IIT_SEARCH_ADMIN_TOKEN -ErrorAction SilentlyContinue }
 ```
 
@@ -845,15 +837,14 @@ local prototype, not production LAN security.
 
 ### Complete HTTP and browser-client regressions
 
-The Maven full-regression runner invokes these same suites. The commands below
-also work after the legacy `out/app` build. Stop any server you launched before
-running from the repository root. The fixed-collection runner covers the
-showcase and both original collections.
+The Maven full-regression runner invokes these suites with the generated
+classpaths. To run them separately, build first, set the classpath variables
+above, and stop any server you launched. Run from the repository root.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\RunHttpIntegrationTests.ps1
+powershell.exe -NoProfile -File .\tests\RunHttpIntegrationTests.ps1 -ClassPath $appClasspath
 if ($LASTEXITCODE -ne 0) { throw 'HTTP integration tests failed' }
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\RunAdminHttpTests.ps1
+powershell.exe -NoProfile -File .\tests\RunAdminHttpTests.ps1 -ClassPath $appClasspath -TestClassPath $testClasspath
 if ($LASTEXITCODE -ne 0) { throw 'Administrative HTTP tests failed' }
 foreach ($file in @('web/app.js','web/highlight.js','web/reader.js','web/admin.js','tests/BrowserClientTests.js','tests/HighlightPresentationTests.js','tests/AdminBrowserTests.js')) {
     node.exe --check $file
