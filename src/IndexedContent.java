@@ -1,3 +1,4 @@
+import java.util.Arrays;
 import java.util.Objects;
 
 final class IndexedContent {
@@ -21,6 +22,8 @@ final class IndexedContent {
 
     Document document() { return document; }
     DocumentFormat format() { return format; }
+    int originalSize() { return originalBytes.length; }
     byte[] copyOriginalBytes() { return originalBytes.clone(); }
+    boolean hasOriginalBytes(byte[] bytes) { return Arrays.equals(originalBytes, bytes); }
     String extractedText() { return extractedText; }
 }

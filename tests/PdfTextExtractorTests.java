@@ -140,7 +140,7 @@ public class PdfTextExtractorTests {
         }
     }
 
-    private static byte[] pdf(String... pages) throws IOException {
+    static byte[] pdf(String... pages) throws IOException {
         return fixture(doc -> {
             PDFont font = regularFont(doc);
             for (String page : pages) { addPage(doc, font, page); }
@@ -345,7 +345,7 @@ public class PdfTextExtractorTests {
         rejects(DocumentExtractionException.Reason.ENCRYPTED_OR_RESTRICTED, () -> extract(bytes));
     }
 
-    private static void inputLimit() throws Exception {
+    static byte[] exactLimitPdf() throws IOException {
         int padding = 1_040_000;
         byte[] sample = paddedPdf(padding);
         byte[] near = paddedPdf(padding + PdfTextExtractor.MAX_INPUT_BYTES - sample.length - 64);
@@ -354,6 +354,11 @@ public class PdfTextExtractorTests {
         if (gap < 0 || gap > 128) { throw new AssertionError("Unexpected padding gap: " + gap); }
         byte[] exact = Arrays.copyOf(near, PdfTextExtractor.MAX_INPUT_BYTES);
         Arrays.fill(exact, near.length, exact.length, (byte) '\n');
+        return exact;
+    }
+
+    private static void inputLimit() throws Exception {
+        byte[] exact = exactLimitPdf();
         equal("Within byte limit", extract(exact));
         byte[] oneMore = Arrays.copyOf(exact, exact.length + 1);
         rejects(DocumentExtractionException.Reason.INPUT_LIMIT, () -> extract(oneMore));

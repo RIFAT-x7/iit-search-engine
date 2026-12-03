@@ -320,7 +320,7 @@ public class AdminHttpTests {
                     check(names(search("renewed", "keyword")).equals(List.of("a.txt")), "Conflict changed index");
                 } finally { Files.delete(external); }
             });
-            run("Failed HTTP rebuild rolls back disk and keeps old search results", () -> {
+            run("Failed HTTP preparation keeps disk and old search results", () -> {
                 SearchEngine engine = ownedStore(server).getSearchEngine();
                 setProcessor(engine, new TextProcessor() {
                     public List<String> tokenize(String text) {
@@ -333,6 +333,21 @@ public class AdminHttpTests {
                     check(Files.readString(ROOT.resolve("a.txt")).equals("renewed green campus alpha"), "Failed rebuild disk");
                     check(names(search("renewed", "keyword")).equals(List.of("a.txt")), "Failed rebuild publication");
                 } finally { setProcessor(engine, new TextProcessor()); }
+            });
+            run("Failed HTTP verification after a move rolls back the original", () -> {
+                DocumentStore store = ownedStore(server);
+                Field field = DocumentStore.class.getDeclaredField("afterMove");
+                field.setAccessible(true);
+                Object original = field.get(store);
+                field.set(store, (DocumentStore.AfterMove) () -> {
+                    check(Files.readString(ROOT.resolve("a.txt")).equals("latefailure"), "Move did not occur");
+                    throw new IOException("Injected post-move verification failure");
+                });
+                try {
+                    status(admin("PUT", "a.txt", utf8("latefailure")), 503);
+                    check(Files.readString(ROOT.resolve("a.txt")).equals("renewed green campus alpha"), "Rollback disk");
+                    check(names(search("renewed", "keyword")).equals(List.of("a.txt")), "Rollback publication");
+                } finally { field.set(store, original); }
             });
             run("Public HTTP searches overlap a paused rebuild and retain the old snapshot", () -> overlappingRequests(server));
             run("Concurrent HTTP mutations serialize without losing either update", () -> serializedRequests(server));

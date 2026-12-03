@@ -68,10 +68,12 @@ public class ManagedDocumentTests {
         run("Interrupted add is reconciled from visible disk files", () -> interrupted("add"));
         run("Interrupted replacement is reconciled from visible disk files", () -> interrupted("replace"));
         run("Interrupted deletion is reconciled from visible disk files", () -> interrupted("delete"));
-        run("Failed add rebuild rolls back the disk and retains the index", () -> rollback("add"));
-        run("Failed replacement rebuild restores original bytes", () -> rollback("replace"));
-        run("Failed deletion rebuild restores the deleted document", () -> rollback("delete"));
+        run("Failed add verification rolls back the disk and retains the index", () -> rollback("add"));
+        run("Failed replacement verification restores original bytes", () -> rollback("replace"));
+        run("Failed deletion verification restores the deleted document", () -> rollback("delete"));
         run("Rollback failure is explicit and blocks mutations until reload", ManagedDocumentTests::rollbackFailure);
+        run("Candidate build failure precedes every visible move", ManagedDocumentTests::preparationFailure);
+        run("Concurrent readers see the old generation after a visible move", ManagedDocumentTests::readersBeforePublication);
         run("Concurrent readers finish while a document rebuild is paused", ManagedDocumentTests::concurrentReaders);
         run("Concurrent additions serialize without losing either document", ManagedDocumentTests::concurrentMutations);
         run("Concurrent duplicate additions cannot overwrite the winner", ManagedDocumentTests::concurrentDuplicate);
@@ -380,9 +382,7 @@ public class ManagedDocumentTests {
 
     private static void interrupted(String operation) throws Exception {
         try (Fixture f = populated()) {
-            setProcessor(f.engine(), new TextProcessor() {
-                public List<String> tokenize(String text) { throw new SimulatedInterruption(); }
-            });
+            f.afterMove = () -> { throw new SimulatedInterruption(); };
             try { perform(f.store, operation); throw new AssertionError("Interruption did not occur"); }
             catch (SimulatedInterruption expected) { }
             f.reopen();
@@ -399,11 +399,9 @@ public class ManagedDocumentTests {
     private static void rollback(String operation) throws Exception {
         try (Fixture f = populated()) {
             var before = fingerprint(f.engine());
-            setProcessor(f.engine(), new TextProcessor() {
-                public List<String> tokenize(String text) { throw new IllegalStateException("Injected rebuild failure"); }
-            });
+            f.afterMove = () -> { throw new IOException("Injected verification failure"); };
             expect(IOException.class, () -> perform(f.store, operation));
-            setProcessor(f.engine(), new TextProcessor());
+            f.afterMove = () -> {};
             check(fingerprint(f.engine()).equals(before), "Failure changed published generation");
             equal(utf8("alpha beta"), Files.readAllBytes(f.root.resolve("a.txt")));
             check(!Files.exists(f.root.resolve("new.txt")), "Failed addition retained");
@@ -424,21 +422,63 @@ public class ManagedDocumentTests {
     private static void rollbackFailure() throws Exception {
         try (Fixture f = populated()) {
             var before = fingerprint(f.engine());
-            setProcessor(f.engine(), new TextProcessor() {
-                public List<String> tokenize(String text) {
-                    try { Files.write(f.root.resolve(".iit-store/previous"), utf8("damaged backup")); }
-                    catch (IOException error) { throw new IllegalStateException(error); }
-                    throw new IllegalStateException("Injected failure with damaged backup");
-                }
-            });
+            f.afterMove = () -> {
+                Files.write(f.root.resolve(".iit-store/previous"), utf8("damaged backup"));
+                throw new IOException("Injected failure with damaged backup");
+            };
             Exception failure = expect(IOException.class, () -> f.store.replace("a.txt", utf8("fresh beta")));
             check(failure.getMessage().contains("rollback failed") && failure.getSuppressed().length == 1, "Rollback failure hidden");
-            setProcessor(f.engine(), new TextProcessor());
+            f.afterMove = () -> {};
             check(fingerprint(f.engine()).equals(before), "Failed rollback changed published index");
             expect(IOException.class, () -> f.store.add("new.txt", utf8("delta")));
             f.store.reload();
             equal(utf8("fresh beta"), f.engine().getIndexedDocumentBytes("a.txt"));
             f.store.add("new.txt", utf8("delta"));
+        }
+    }
+
+    private static void preparationFailure() throws Exception {
+        try (Fixture f = populated()) {
+            var before = fingerprint(f.engine());
+            Path staging = f.root.resolve(".iit-store");
+            check(!Files.exists(staging.resolve("next")) && !Files.exists(staging.resolve("previous")),
+                    "Unexpected fixture staging state");
+            f.afterMove = () -> { throw new AssertionError("Preparation failed after the move"); };
+            setProcessor(f.engine(), new TextProcessor() {
+                public List<String> tokenize(String text) { throw new IllegalStateException("Injected build failure"); }
+            });
+            try {
+                for (String operation : List.of("add", "replace", "delete")) {
+                    var failure = expect(IOException.class, () -> perform(f.store, operation));
+                    check(failure.getCause() instanceof IllegalStateException, "Candidate failure cause lost");
+                    equal(utf8("alpha beta"), Files.readAllBytes(f.root.resolve("a.txt")));
+                    check(!Files.exists(f.root.resolve("new.txt")) && !Files.exists(staging.resolve("next"))
+                            && !Files.exists(staging.resolve("previous")), "Preparation touched disk");
+                }
+            } finally { setProcessor(f.engine(), new TextProcessor()); }
+            check(fingerprint(f.engine()).equals(before), "Preparation changed published state");
+        }
+    }
+
+    private static void readersBeforePublication() throws Exception {
+        try (Fixture f = populated()) {
+            Gate gate = new Gate();
+            var before = fingerprint(f.engine());
+            f.afterMove = gate::pause;
+            try (Task<Void> writer = new Task<>(() -> { f.store.add("new.txt", utf8("fresh")); return null; })) {
+                try {
+                    gate.entered();
+                    equal(utf8("fresh"), Files.readAllBytes(f.root.resolve("new.txt")));
+                    try (Task<List<Object>> reader = new Task<>(() -> fingerprint(f.engine()))) {
+                        check(reader.result().equals(before), "Reader blocked or saw unverified content");
+                    }
+                    try (Task<List<String>> reader = new Task<>(f.store::listDocumentNames)) {
+                        check(reader.result().equals(List.of("a.txt", "b.txt")), "Inventory did not use the old state");
+                    }
+                } finally { gate.release(); }
+                writer.result();
+            }
+            equal(utf8("fresh"), f.engine().getIndexedDocumentBytes("new.txt"));
         }
     }
 
@@ -449,6 +489,7 @@ public class ManagedDocumentTests {
             try (Task<Void> writer = new Task<>(() -> { f.store.replace("a.txt", utf8("holdmarker fresh")); return null; })) {
                 try {
                     gate.entered();
+                    equal(utf8("alpha beta"), Files.readAllBytes(f.root.resolve("a.txt")));
                     try (Task<List<Object>> reader = new Task<>(() -> fingerprint(f.engine()))) {
                         check(reader.result().equals(before), "Reader blocked or saw partial state");
                     }
@@ -692,10 +733,11 @@ public class ManagedDocumentTests {
         private final Path root = parent.resolve("collection");
         private final int limit;
         private DocumentStore store;
+        private DocumentStore.AfterMove afterMove = () -> {};
         Fixture() throws IOException { this(true, DocumentStore.DEFAULT_MAX_DOCUMENT_BYTES); }
         Fixture(boolean open, int limit) throws IOException {
             this.limit = limit;
-            if (open) { store = new DocumentStore(root, limit); }
+            if (open) { store = new DocumentStore(root, limit, DocumentStore.Admission.TXT_ONLY, () -> afterMove.verify()); }
         }
         SearchEngine engine() { return store.getSearchEngine(); }
         void reopen() throws IOException { store.close(); store = new DocumentStore(root, limit); }

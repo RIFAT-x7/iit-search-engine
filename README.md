@@ -809,6 +809,36 @@ Refresh inventory reloads the published list, not the disk index. Lock clears
 the page's token reference; reload requires unlocking again. Files persist under
 ignored `data/managed/` and are reindexed on restart. This mode never mutates demos.
 
+Application code can opt in to TXT, PDF and DOCX by opening a separate collection
+with `DocumentStore.openMixed(Path)` or `openMixed(Path, int maxDocumentBytes)`.
+The existing constructors, managed HTTP mode and standalone folder loader still
+admit TXT only. Legacy DOC is disabled in both managed policies and the store
+does not start its worker.
+
+The store verifies exact filenames and original bytes, extracts new or changed
+content using the selected format, and builds fresh frequency and positional
+indexes from canonical text. A mutation prepares the full generation before
+moving an original, verifies the resulting visible collection, and then
+publishes the generation in one step. Reopen and reload reconstruct from visible
+originals. Checked rollback preserves the previous published generation.
+Interference or failed rollback can require repair and reload. The lifetime
+lock coordinates cooperating stores. Disk and memory publication are not
+crash-atomic.
+
+An exact-name lookup captures one generation's format, metadata and canonical
+text. Original bytes are owned by the generation and returned as defensive
+copies. Managed TXT still uses strict UTF-8, rejects NUL, and preserves empty
+content, BOM and line endings. The default per-document limit is 1,048,576
+bytes. PDF and DOCX retain their existing extractor limits even when a larger
+store limit is configured. Only mixed collections are capped at 100 documents,
+33,554,432 original bytes, 2,000,000 canonical UTF-16 units and 500,000 tokenizer
+positions including stop words.
+
+Phase 6D.2 covers format-aware HTTP uploads, binary downloads and canonical
+text responses. Phase 6E covers browser integration. Phase 6F covers acceptance
+and release verification, including broader compatibility and security review.
+
+
 | Managed API (all require bearer authorization) | Success |
 | --- | --- |
 | `GET /admin/documents` (no query/body) | 200, `documents` filename array in deterministic order |

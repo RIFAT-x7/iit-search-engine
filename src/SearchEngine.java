@@ -20,12 +20,17 @@ import java.util.Map;
 import java.util.Set;
 
 public class SearchEngine {
+    private final boolean managed;
     private final TextProcessor processor = new TextProcessor();
     private volatile EngineState state = new EngineState(List.of(), new InvertedIndex(), Map.of());
 
+    public SearchEngine() { this(false); }
+
+    SearchEngine(boolean managed) { this.managed = managed; }
+
     // Only the builder mutates the candidate index, before publication.
     // Each content value owns its original bytes and shares the ordered metadata.
-    private static final class EngineState {
+    static final class EngineState {
         private final List<Document> documents;
         private final InvertedIndex index;
         private final Map<String, IndexedContent> indexedDocuments;
@@ -37,11 +42,15 @@ public class SearchEngine {
             // Preserve the existing null-name lookup behavior (a missing document).
             this.indexedDocuments = Collections.unmodifiableMap(new HashMap<>(indexedDocuments));
         }
+        Set<String> names() { return indexedDocuments.keySet(); }
+        IndexedContent find(String name) { return indexedDocuments.get(name); }
+
     }
 
     // Serialize builders, not readers. An older scan cannot finish after a newer
     // scan and overwrite it; any failure leaves the published generation intact.
     public synchronized void buildIndex(String folderPath) throws IOException {
+        if (managed) { throw new IOException("Rebuild a managed engine through DocumentStore.reload()."); }
         File folder = new File(folderPath);
         if (Files.isSymbolicLink(folder.toPath())) {
             throw new IOException("Symbolic-link collections are not allowed.");
@@ -53,10 +62,7 @@ public class SearchEngine {
         }
         Arrays.sort(files, Comparator.comparing(File::getName));
 
-        // Build fresh structures so a failed read cannot leave a half-built index.
-        List<Document> newDocuments = new ArrayList<>();
-        InvertedIndex newIndex = new InvertedIndex();
-        Map<String, IndexedContent> newIndexedDocuments = new HashMap<>();
+        Candidate candidate = new Candidate();
         for (File file : files) {
             Path path = file.toPath();
             // Reject even dangling .txt symlinks rather than silently following or skipping them.
@@ -73,19 +79,50 @@ public class SearchEngine {
                 bytes = Channels.newInputStream(channel).readAllBytes();
             }
             String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-            Document document = new Document(newDocuments.size() + 1, file.getName());
-            IndexedContent content = new IndexedContent(document, DocumentFormat.TXT, bytes, text);
-            newDocuments.add(document);
-            newIndex.addDocumentWithPositions(document, processor.tokenize(text));
-            newIndexedDocuments.put(document.getFilename(), content);
+            candidate.add(file.getName(), DocumentFormat.TXT, bytes, text, Integer.MAX_VALUE);
         }
-        state = new EngineState(newDocuments, newIndex, newIndexedDocuments);
+        publish(candidate.finish());
     }
+
+    // The store serializes its builders. Its owned engine rejects direct folder rebuilds.
+    final class Candidate {
+        private final List<Document> documents = new ArrayList<>();
+        private InvertedIndex index = new InvertedIndex();
+        private final Map<String, IndexedContent> contents = new HashMap<>();
+
+        int add(String filename, DocumentFormat format, byte[] bytes, String text, int remainingPositions)
+                throws IOException {
+            ensureOpen();
+            List<String> tokens = processor.tokenize(text);
+            if (tokens.size() > remainingPositions) {
+                throw new IOException("Managed collection exceeds the tokenizer position limit.");
+            }
+            Document document = new Document(documents.size() + 1, filename);
+            documents.add(document);
+            index.addDocumentWithPositions(document, tokens);
+            contents.put(filename, new IndexedContent(document, format, bytes, text));
+            return tokens.size();
+        }
+
+        EngineState finish() {
+            ensureOpen();
+            EngineState finished = new EngineState(documents, index, contents);
+            index = null;
+            return finished;
+        }
+
+        private void ensureOpen() {
+            if (index == null) { throw new IllegalStateException("Candidate is already complete."); }
+        }
+    }
+
+    EngineState snapshot() { return state; }
+    void publish(EngineState candidate) { state = candidate; }
 
     // Exact filename lookup within one published generation.
     IndexedContent findIndexedContent(String exactName) {
         EngineState snapshot = state;
-        return snapshot.indexedDocuments.get(exactName);
+        return snapshot.find(exactName);
     }
 
     public byte[] getIndexedDocumentBytes(String filename) {

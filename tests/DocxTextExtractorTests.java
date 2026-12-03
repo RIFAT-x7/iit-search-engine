@@ -658,6 +658,10 @@ final class DocxTextExtractorTests {
     }
 
     private static String read(String body) throws Exception { return extract(zip(fixture(body).parts)); }
+    static byte[] documentWithText(String text) throws IOException {
+        return zip(fixture(p(text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))).parts);
+    }
+
     private static byte[] goodZip() throws Exception { return zip(fixture(p("Readable")).parts); }
     private static byte[] bytes(String text) { return text.getBytes(StandardCharsets.UTF_8); }
     private static String string(byte[] text) { return new String(text, StandardCharsets.UTF_8); }
