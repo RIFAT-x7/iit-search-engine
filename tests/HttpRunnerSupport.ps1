@@ -1,5 +1,16 @@
 function Get-IitTestJdkHome {
-    'C:\Program Files\Eclipse Adoptium\jdk-25.0.3.9-hotspot'
+    if ($env:IIT_TEST_JAVA_HOME) {
+        return (Resolve-Path -LiteralPath $env:IIT_TEST_JAVA_HOME -ErrorAction Stop).ProviderPath
+    }
+    $adoptium = Join-Path $env:ProgramFiles 'Eclipse Adoptium'
+    foreach ($directory in 'jdk-25.0.5.10002-hotspot', 'jdk-25.0.3.9-hotspot') {
+        $candidate = Join-Path $adoptium $directory
+        if ((Test-Path -LiteralPath (Join-Path $candidate 'bin\java.exe') -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $candidate 'bin\javac.exe') -PathType Leaf)) {
+            return (Resolve-Path -LiteralPath $candidate).ProviderPath
+        }
+    }
+    throw 'Set IIT_TEST_JAVA_HOME for this test run to the approved Temurin 25 JDK directory.'
 }
 
 function Resolve-HttpTestClassPath([string] $RepoRoot, [string] $ClassPath) {

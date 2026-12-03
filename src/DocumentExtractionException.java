@@ -18,7 +18,12 @@ final class DocumentExtractionException extends IOException {
         DOCX_TEXT_LIMIT("DOCX exceeds the extracted text limit."),
         DOCX_TOKEN_LIMIT("DOCX exceeds the token position limit."),
         DOCX_NO_MEANINGFUL_TEXT("DOCX contains no meaningful machine-readable text."),
-        DOCX_PARSER_FAILURE("DOCX text extraction or resource cleanup failed.");
+        DOCX_PARSER_FAILURE("DOCX text extraction or resource cleanup failed."),
+        INVALID_DOC("Invalid or unsupported DOC."),
+        DOC_INPUT_LIMIT("DOC exceeds the input byte limit."),
+        DOC_TEXT_LIMIT("DOC exceeds an extraction resource limit."),
+        DOC_TOKEN_LIMIT("DOC exceeds the token position limit."),
+        DOC_PARSER_FAILURE("DOC text extraction or resource cleanup failed.");
 
         private final String message;
 
