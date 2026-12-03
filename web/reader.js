@@ -21,23 +21,31 @@ async function loadDocument() {
         }
         heading.textContent = name;
         const identifier = new URLSearchParams({ name });
-        raw.setAttribute("href", "/document/view?" + identifier.toString());
-        download.setAttribute("href", "/document/download?" + identifier.toString());
-        raw.hidden = false;
-        download.hidden = false;
-        const response = await fetch(raw.getAttribute("href"));
+        const format = DocumentUi.format(name);
+        const response = await fetch("/document/text?" + identifier.toString());
         if (!response.ok) {
             showStatus(response.status === 404 ? "Document not found." : "Document unavailable.", "error");
             return;
         }
-        const text = await response.text();
+        const text = await DocumentUi.canonicalText(response);
+        if (format) {
+            const originalText = format.label === "TXT";
+            document.getElementById("document-format").textContent = format.label
+                + (originalText ? " · Indexed text" : " · Extracted text");
+            if (originalText) {
+                raw.setAttribute("href", "/document/view?" + identifier.toString());
+                raw.hidden = false;
+            }
+        }
+        download.setAttribute("href", "/document/download?" + identifier.toString());
+        download.hidden = false;
         // Duplicate/invalid highlighting parameters still allow a plain-text document to be read.
         const query = parameters.getAll("q").length === 1 ? parameters.get("q") : "";
         const mode = parameters.getAll("mode").length === 1 ? parameters.get("mode") : "";
         const matches = HighlightPresentation.ranges(text, query, mode);
         HighlightPresentation.render(content, text, matches);
         showStatus(text.length === 0 ? "Empty document."
-            : matches.length ? "Matching tokens highlighted." : "No verified highlights; showing original text.",
+            : matches.length ? "Matching tokens highlighted." : "No verified highlights; showing indexed text.",
             text.length === 0 ? "empty" : "ready");
     } catch (error) {
         content.replaceChildren();

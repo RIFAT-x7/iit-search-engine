@@ -19,6 +19,10 @@ const reservedWords = ["a", "an", "the", "and", "or", "is", "are", "of", "to", "
 let latestRequestId = 0;
 let activeRequest = null;
 
+const collection = DocumentUi.mode(document.body.dataset.collectionMode);
+document.getElementById("active-collection").textContent = collection.label;
+document.getElementById("manage-documents").hidden = !collection.managed;
+
 function selectedMode() {
     return form.querySelector('input[name="mode"]:checked').value;
 }
@@ -30,9 +34,8 @@ function showStatus(message, state) {
 
 async function loadPreview(container, filename, query, mode, requestId, signal) {
     try {
-        const response = await fetch("/document/view?" + new URLSearchParams({ name: filename }), { signal });
-        if (!response.ok) { throw new Error("Preview unavailable"); }
-        const text = await response.text();
+        const response = await fetch("/document/text?" + new URLSearchParams({ name: filename }), { signal });
+        const text = await DocumentUi.canonicalText(response);
         if (requestId !== latestRequestId || signal.aborted) { return; }
         const excerpt = HighlightPresentation.snippet(text, HighlightPresentation.ranges(text, query, mode));
         if (!excerpt) {
@@ -304,7 +307,9 @@ form.addEventListener("submit", async (event) => {
             item.appendChild(preview);
             const type = document.createElement("span");
             type.className = "result-type";
-            type.textContent = "Indexed text document";
+            const format = DocumentUi.format(result.filename);
+            type.textContent = format ? format.label + (format.label === "TXT" ? " · Indexed text" : " · Extracted text")
+                : "Indexed document";
             item.appendChild(type);
             resultList.appendChild(item);
             void loadPreview(excerpt, result.filename, query, mode, requestId, controller.signal);

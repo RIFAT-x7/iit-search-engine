@@ -23,11 +23,12 @@ function dom() {
 }
 async function reader(parameters, text = "Java, programming.\nOriginal text.", response = { ok: true }) {
     const document = dom(); const elements = {};
-    for (const id of ["document-name", "document-text", "reader-status", "download-original", "view-raw"]) { elements[id] = document.createElement("div"); }
+    for (const id of ["document-name", "document-text", "reader-status", "document-format", "download-original", "view-raw"]) { elements[id] = document.createElement("div"); }
     document.getElementById = id => elements[id]; const requests = [];
-    await vm.runInNewContext(fs.readFileSync("web/reader.js", "utf8"), {
-        document, URLSearchParams, HighlightPresentation: highlight, window: { location: { search: parameters } },
-        async fetch(url) { requests.push(url); if (response.error) { throw new Error("offline"); } return { ...response, async text() { if (response.bodyError) { throw new Error("decode"); } return text; } }; }
+    await vm.runInNewContext(fs.readFileSync("web/document-ui.js", "utf8") + "\n" + fs.readFileSync("web/reader.js", "utf8"), {
+        document, URLSearchParams, TextDecoder, HighlightPresentation: highlight, window: { location: { search: parameters } },
+        async fetch(url) { requests.push(url); if (response.error) { throw new Error("offline"); } return { ...response, headers: { get: () => response.type ?? "text/plain; charset=utf-8" },
+            async arrayBuffer() { if (response.bodyError) { throw new Error("decode"); } return new TextEncoder().encode(text); } }; }
     });
     return { elements, requests };
 }
@@ -140,13 +141,40 @@ async function main() {
     await test("Reader fetches validated name only, preserves text and encodes original actions", async () => {
         const name = 'notes + 50% & বাংলা.txt'; const text = 'Java, programming.\n<script>& "original"</script>';
         const page = await reader("?" + new URLSearchParams({ name, q: "java programming", mode: "phrase" }), text);
-        assert.deepEqual(page.requests, ["/document/view?" + new URLSearchParams({ name })]);
+        assert.deepEqual(page.requests, ["/document/text?" + new URLSearchParams({ name })]);
         assert.equal(page.elements["document-name"].textContent, name);
         assert.equal(page.elements["document-text"].textContent, text);
         assert.equal(page.elements["download-original"].attributes.href, "/document/download?" + new URLSearchParams({ name }));
-        assert.equal(page.elements["view-raw"].attributes.href, page.requests[0]);
+        assert.equal(page.elements["view-raw"].attributes.href, "/document/view?" + new URLSearchParams({ name }));
         assert.equal(page.elements["document-text"].attributes["aria-busy"], "false");
         assert.deepEqual(page.elements["document-text"].children.filter(node => node.tagName === "mark").map(node => node.textContent), ["Java", "programming"]);
+    });
+    await test("Reader uses canonical binary text and exposes downloads without raw view", async () => {
+        for (const [name, format] of [["notes.PDF", "PDF"], ["বাংলা.DocX", "DOCX"]]) {
+            const query = "?" + new URLSearchParams({ name, q: "java and data", mode: "phrase" });
+            const text = "\ufeff😀 Java\r\nand data <script>বাংলা</script>\n";
+            const page = await reader(query, text);
+            assert.deepEqual(page.requests, ["/document/text?" + new URLSearchParams({ name })]);
+            assert.equal(page.elements["document-format"].textContent, format + " · Extracted text");
+            assert.equal(page.elements["document-text"].textContent, text);
+            assert.deepEqual(page.elements["document-text"].children.filter(node => node.tagName === "mark")
+                .map(node => node.textContent), ["Java", "and", "data"]);
+            assert.equal(page.elements["view-raw"].hidden, true);
+            assert.equal(page.elements["download-original"].attributes.href, "/document/download?" + new URLSearchParams({ name }));
+        }
+    });
+    await test("Reader rejects wrong media before decoding and handles replacement or deletion on revisit", async () => {
+        const query = "?name=notes.pdf&q=obsolete&mode=keyword";
+        const replaced = await reader(query, "New canonical text");
+        assert.equal(replaced.elements["reader-status"].textContent, "No verified highlights; showing indexed text.");
+        const deleted = await reader(query, "", { ok: false, status: 404 });
+        assert.equal(deleted.elements["reader-status"].textContent, "Document not found.");
+        for (const type of ["application/pdf", "application/json", "text/html; charset=utf-8", "text/plain; charset=latin1"]) {
+            const result = await reader(query, "<b>Ignore</b>", { ok: true, type });
+            assert.equal(result.elements["reader-status"].textContent, "Document unavailable.");
+            assert.equal(result.elements["document-text"].textContent, "");
+            assert.equal(result.elements["download-original"].hidden, true);
+        }
     });
     await test("Reader rejects missing, duplicate, blank, traversal and control names without fetching", async () => {
         for (const query of ["", "?q=java", "?name=", "?name=+", "?name=a&name=b", "?name=..", "?name=.", "?name=..%2Fa", "?name=C%3A%5Ca", "?name=%00", "?name=%C2%85"]) {

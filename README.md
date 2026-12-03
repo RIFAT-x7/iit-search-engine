@@ -18,9 +18,8 @@ The current browser and HTTP JSON API support ranked keyword search with optiona
 optimized Top-K selection, exact phrase retrieval, and explicit Boolean AND/OR
 retrieval, original-byte viewing/downloading, snippets and safe highlighting.
 Startup selects one of three fictional demo collections or one of two opt-in
-managed collections. Both managed modes offer authenticated HTTP administration.
-TXT-only managed mode also exposes the browser Document Manager for live add,
-replace and delete operations. Each update rebuilds
+managed collections. Both managed modes expose the browser Document Manager
+for authenticated add, replace and delete operations. Each update rebuilds
 the full collection and atomically publishes one index snapshot; this is not
 posting-level incremental indexing. A separate CLI retains its keyword menu.
 The browser uses plain HTML, JavaScript and CSS for query composition and
@@ -264,7 +263,7 @@ returns numeric values without that formatting. Browser results display no score
 | `SearchServer --phrase-demo` | `data/phrase_samples/` | 9 separate fictional IIT-themed samples |
 | `SearchServer --showcase` | `data/showcase/` | 25 optional original fictional academic notes |
 | `SearchServer --managed` | `data/managed/` | Persistent TXT-only collection with browser access |
-| `SearchServer --managed-mixed` | `data/managed-mixed/` | Independent TXT, PDF and DOCX collection with API access |
+| `SearchServer --managed-mixed` | `data/managed-mixed/` | Independent TXT, PDF and DOCX collection with browser and API access |
 
 The loader is not recursive, so the nested samples never silently join the
 default corpus. The [sample README](data/phrase_samples/README.md) describes the
@@ -841,9 +840,17 @@ positions including stop words.
 With the same `IIT_SEARCH_ADMIN_TOKEN` setup, launch
 `& $java -cp $appClasspath SearchServer --managed-mixed`. The server binds to
 `127.0.0.1:8080` and uses the independent, ignored `data/managed-mixed/`
-collection. This opt-in mode serves health, search, document reads and
-authenticated administration. The browser routes return 404 in this mode.
-Browser integration remains Phase 6E work.
+collection. Open the search page at `http://127.0.0.1:8080/` and follow
+**Document Manager**. Unlock with the same token. The picker accepts TXT, PDF
+and DOCX, with an inclusive 1 MiB limit per original. Upload sends the original
+file. Replace asks for confirmation and requires the same format, while the
+local file may have a different basename. Delete also asks for confirmation.
+
+Search shows the indexed format and previews verified matches in canonical text.
+The reader distinguishes extracted PDF or DOCX text from indexed TXT text.
+Extracted text may differ from the original page layout. **View Raw Text**
+is available for TXT, and **Download Original** saves the exact indexed file
+for all three formats.
 
 Use an exact filename and a raw request body for POST and PUT. Supported
 extensions are case-insensitive. TXT accepts `text/plain` with an optional
@@ -1297,7 +1304,7 @@ state and viva examples. Older manuals retain the feature limits of their dates.
   or authorized public material; admin authentication does not make documents private.
 - Managed HTTP accepts one original per write with an inclusive 1 MiB limit.
   TXT rejects NUL. PDF and DOCX extraction is confined to the existing supported
-  profiles in API-only mode. OCR is unavailable.
+  profiles in mixed mode. OCR is unavailable.
 - ASCII-focused lowercase letter/digit tokenization limits Bangla and other
   Unicode search. Metadata/date filters, fuzzy matching and semantic search
   remain outside the current scope.

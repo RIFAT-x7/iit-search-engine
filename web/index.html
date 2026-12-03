@@ -7,9 +7,10 @@
     <title>IIT Search Engine</title>
     <link rel="stylesheet" href="/styles.css">
     <script src="/highlight.js" defer></script>
+    <script src="/document-ui.js" defer></script>
     <script src="/app.js" defer></script>
 </head>
-<body>
+<body data-collection-mode="unconfigured">
     <a class="skip-link" href="#main-content">Skip to search</a>
     <div class="masthead">
         <header class="site-header shell">
@@ -17,13 +18,13 @@
                 <span class="brand-emblem" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M8 5h11l5 5v10M8 5v22h9M19 5v6h6M12 15h6M12 19h3"/><circle cx="22" cy="23" r="5"/><path d="m26 27 3 3"/></svg></span>
                 <span><strong>IIT Search Engine</strong><span class="brand-subtitle">Academic Document Discovery</span></span>
             </a>
-            <span class="prototype-badge">SPL-1 <span aria-hidden="true">/</span> Academic prototype</span>
+            <div class="header-actions"><a id="manage-documents" href="/admin.html" hidden>Document Manager</a><span class="prototype-badge">SPL-1 <span aria-hidden="true">/</span> Academic prototype</span></div>
         </header>
         <div class="hero shell">
             <div>
                 <p class="eyebrow">A focused space for discovery</p>
                 <h1>Discover knowledge, <em>precisely.</em></h1>
-                <p class="hero-description">From a keyword to a precise expression. Explore fictional text<br class="desktop-break"> collections with clear results and the original source always in reach.</p>
+                <p class="hero-description">Search the active collection, read indexed text and download original documents.</p>
             </div>
             <div class="hero-note"><span class="note-line" aria-hidden="true"></span><p>Built to explore.<br><strong>Designed to understand.</strong></p></div>
         </div>
@@ -32,7 +33,7 @@
         <section class="search-workspace" aria-labelledby="workspace-heading">
             <div class="section-heading">
                 <div><p class="eyebrow">01 <span aria-hidden="true">/</span> Search workspace</p><h2 id="workspace-heading">What are you looking for?</h2></div>
-                <span class="collection-badge">Fictional text collection</span>
+                <span id="active-collection" class="collection-badge">Document collection</span>
             </div>
             <form id="search-form" action="/search" method="get" accept-charset="UTF-8">
                 <fieldset class="search-modes">
@@ -85,12 +86,12 @@
             <div class="section-heading results-heading"><div><p class="eyebrow">02 <span aria-hidden="true">/</span> Discoveries</p><h2 id="results-heading">Search results</h2></div><span class="results-note">Source passages. Original documents.</span></div>
             <div class="results-feedback">
                 <p id="search-status" role="status" aria-live="polite" aria-atomic="true" data-state="initial"></p>
-                <div class="initial-state"><span class="empty-emblem" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M7 4h12l6 6v18H7zM19 4v7h6M12 16h8M12 21h6"/></svg></span><h3>A good question starts a discovery.</h3><p>Choose a search mode and enter your query.<br>Your results will connect you to the original text.</p><span class="example-note">A place to start: <code>java</code> works in both collections.</span></div>
+                <div class="initial-state"><span class="empty-emblem" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M7 4h12l6 6v18H7zM19 4v7h6M12 16h8M12 21h6"/></svg></span><h3>A good question starts a discovery.</h3><p>Choose a search mode and enter your query.<br>Open a result to read its indexed text.</p><span class="example-note">A place to start: <code>java</code> is a sample query.</span></div>
                 <p class="empty-guidance">Try fewer conditions, another searchable word, or a different search mode.</p>
             </div>
             <ol id="result-list" aria-busy="false"></ol>
         </section>
     </main>
-    <footer class="site-footer shell"><span>IIT Search Engine <span aria-hidden="true">·</span> Rifat Al Maruf, BSSE1705</span><span>Fictional documents. Localhost only.</span></footer>
+    <footer class="site-footer shell"><span>IIT Search Engine <span aria-hidden="true">·</span> Rifat Al Maruf, BSSE1705</span><span>Localhost only.</span></footer>
 </body>
 </html>

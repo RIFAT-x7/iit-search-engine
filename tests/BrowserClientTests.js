@@ -37,8 +37,8 @@ function element(tagName = "div", ownerDocument = null) {
     };
 }
 
-function client() {
-    const document = { activeElement: null };
+function client(mode = "default") {
+    const document = { activeElement: null, body: { dataset: { collectionMode: mode } } };
     const form = element();
     const query = element();
     const button = element();
@@ -65,7 +65,8 @@ function client() {
     const previewRequests = [];
     form.querySelector = (selector) => selector.startsWith("button") ? button : radios.find(radio => radio.checked);
     form.querySelectorAll = () => radios;
-    const elements = { "search-form": form, query, "search-status": status, "result-list": list,
+    const modeLabel = element(), manager = element("a");
+    const elements = { "active-collection": modeLabel, "manage-documents": manager, "search-form": form, query, "search-status": status, "result-list": list,
         "keyword-limit": keywordLimit, "raw-query": rawQuery, "advanced-search": advanced,
         "advanced-groups": groupList, "add-or-group": addGroup,
         "advanced-preview": preview, "advanced-validation": validation };
@@ -73,15 +74,16 @@ function client() {
     document.createElement = tag => element(tag, document);
     document.createTextNode = text => { const node = element("#text", document); node.textContent = text; return node; };
     const context = {
+        TextDecoder,
         HighlightPresentation: require("../web/highlight.js"),
         document,
         URLSearchParams,
         AbortController,
         fetch(url, options) {
-            return new Promise((resolve, reject) => (url.startsWith("/document/view?") ? previewRequests : requests).push({ url, options, resolve, reject }));
+            return new Promise((resolve, reject) => (url.startsWith("/document/text?") ? previewRequests : requests).push({ url, options, resolve, reject }));
         }
     };
-    vm.runInNewContext(source, context);
+    vm.runInNewContext(fs.readFileSync("web/document-ui.js", "utf8") + "\n" + source, context);
     const groups = () => groupList.children.filter(node => node.tagName === "fieldset");
     const rows = g => groups()[g].children.find(node => node.className === "advanced-words").children;
     const input = (g, w) => rows(g)[w].children.find(node => node.tagName === "input");
@@ -92,7 +94,7 @@ function client() {
         input(g, w).listeners.input();
     }
     return {
-        query, button, status, list, requests, previewRequests, keywordLimit, document, rawQuery, advanced,
+        modeLabel, manager, query, button, status, list, requests, previewRequests, keywordLimit, document, rawQuery, advanced,
         preview, validation, groupList, groups, rows, input, edit, groupButton,
         addWord(g) { groupButton(g, "Add AND Word").click(); },
         addGroup() { addGroup.click(); },
@@ -128,8 +130,9 @@ function client() {
             requests[index].resolve({ ok, async json() { return data; } });
         },
         excerpt(i = 0) { return list.children[i].children[2].children[1]; },
-        async previewResponse(i, text, ok = true) {
-            previewRequests[i].resolve({ ok, async text() { return text; } });
+        async previewResponse(i, text, ok = true, type = "text/plain; charset=utf-8") {
+            previewRequests[i].resolve({ ok, headers: { get: () => type },
+                async arrayBuffer() { return new TextEncoder().encode(text); } });
             await new Promise(resolve => setImmediate(resolve));
         },
         editQuery(text) { query.value = text; query.listeners.input(); },
@@ -1023,8 +1026,8 @@ async function main() {
                 assert.equal(download.attributes["aria-label"], "Download " + names[i]);
                 assert.equal(download.attributes.download, undefined, "Server attachment header controls downloads");
                 assert.equal(open.attributes.tabindex, undefined, "Native href links remain keyboard-focusable");
-                assert.equal(item.children[3].textContent, "Indexed text document");
-                assert.equal(item.textContent, names[i] + "Download OriginalPreview: Loading...Indexed text document");
+                assert.equal(item.children[3].textContent, "TXT · Indexed text");
+                assert.equal(item.textContent, names[i] + "Download OriginalPreview: Loading...TXT · Indexed text");
                 assert.doesNotMatch(item.textContent, /Score|12345/);
             }
         });
@@ -1079,7 +1082,7 @@ async function main() {
         await pending;
         assert.deepEqual(page.texts(), ["z.txt", "a.txt"]);
         assert.equal(page.list.children.length, 2);
-        assert.equal(page.list.textContent, "z.txtDownload OriginalPreview: Loading...Indexed text documenta.txtDownload OriginalPreview: Loading...Indexed text document");
+        assert.equal(page.list.textContent, "z.txtDownload OriginalPreview: Loading...TXT · Indexed texta.txtDownload OriginalPreview: Loading...TXT · Indexed text");
     });
     await test("Document links are progressively enhanced while the unchanged native GET still submits raw queries", async () => {
         const html = fs.readFileSync("web/index.html", "utf8");
@@ -1146,13 +1149,45 @@ async function main() {
         assert.equal(page.excerpt(3).textContent, "Empty document.");
         assert.equal(page.button.disabled, false);
     });
+    await test("Server mode controls the collection label and manager navigation", () => {
+        for (const [mode, label, managed] of [
+            ["default", "Fictional text collection", false], ["phrase-demo", "Phrase demo collection", false],
+            ["showcase", "Showcase collection", false], ["managed", "Managed TXT collection", true],
+            ["managed-mixed", "Managed TXT, PDF and DOCX collection", true], ["bypass", "Document collection", false]
+        ]) {
+            const page = client(mode);
+            assert.equal(page.modeLabel.textContent, label);
+            assert.equal(page.manager.hidden, !managed);
+        }
+    });
+    await test("All result formats use canonical previews and retain exact original links", async () => {
+        const page = client("managed-mixed");
+        const pending = page.submit("java");
+        const names = ["Zulu.PDF", "বাংলা.DoCX", "alpha.TxT"];
+        page.respond(0, { results: names.map(filename => ({ filename, score: 2 })) });
+        await pending;
+        assert.deepEqual(page.texts(), names);
+        assert.deepEqual(page.list.children.map(item => item.children[3].textContent),
+            ["PDF · Extracted text", "DOCX · Extracted text", "TXT · Indexed text"]);
+        for (const [i, name] of names.entries()) {
+            assert.equal(page.previewRequests[i].url, "/document/text?" + new URLSearchParams({ name }));
+            assert.equal(page.list.children[i].children[1].attributes.href, "/document/download?" + new URLSearchParams({ name }));
+        }
+        await page.previewResponse(0, "\ufeffJava, বাংলা 😀");
+        await page.previewResponse(1, "<img src=x>Java");
+        await page.previewResponse(2, "Java", true, "text/html; charset=utf-8");
+        assert.equal(page.excerpt(0).textContent, "\ufeffJava, বাংলা 😀");
+        assert.equal(page.excerpt(1).textContent, "<img src=x>Java");
+        assert.equal(page.excerpt(2).textContent, "Preview unavailable.");
+    });
     await test("Query editing during preview body decoding ignores the late body", async () => {
         const page = client(); const pending = page.submit("java");
         page.respond(0, { results: [{ filename: "old.txt", score: 2 }] }); await pending;
         const detached = page.excerpt(); let finish;
-        page.previewRequests[0].resolve({ ok: true, text() { return new Promise(resolve => { finish = resolve; }); } });
+        page.previewRequests[0].resolve({ ok: true, headers: { get: () => "text/plain; charset=utf-8" },
+            arrayBuffer() { return new Promise(resolve => { finish = resolve; }); } });
         await new Promise(resolve => setImmediate(resolve));
-        page.editQuery("python"); finish("JAVA");
+        page.editQuery("python"); finish(new TextEncoder().encode("JAVA"));
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(detached.textContent, "Loading..."); assert.deepEqual(page.texts(), []);
     });

@@ -9,10 +9,25 @@
     const uploadControls = byId("upload-controls"), replaceControls = byId("replace-controls");
     const refreshButton = byId("refresh-documents"), recovery = byId("recovery-panel"), acknowledge = byId("acknowledge-recovery");
     const replacementPanel = byId("replacement-panel"), targetLabel = byId("replacement-target");
+    const collection = DocumentUi.mode(document.body.dataset.collectionMode);
+    const choices = collection.mixed ? "TXT, PDF or DOCX" : "TXT";
     const MAX_BYTES = 1024 * 1024;
     let token = null, unlocked = false, busy = false, generation = 0, controller = null;
     let names = [], inventoryReady = false, target = null, uncertain = false, pendingMutation = false;
     let actionButtons = [];
+
+    byId("manager-collection").textContent = collection.label;
+    uploadFile.accept = collection.accept;
+    replacementFile.accept = collection.accept;
+    if (collection.mixed) {
+        byId("upload-label").textContent = "Choose a document";
+        byId("upload-formats").textContent = "One TXT, PDF or DOCX file, up to 1 MiB (1,048,576 bytes). Original bytes are preserved.";
+    }
+
+    function supportedFormat(name) {
+        const format = DocumentUi.format(name);
+        return collection.managed && format && (collection.mixed || format.label === "TXT") ? format : undefined;
+    }
 
     function message(text, state = "initial") {
         status.textContent = text;
@@ -22,12 +37,12 @@
         access.hidden = unlocked;
         workspace.hidden = !unlocked;
         workspace.setAttribute("aria-busy", String(busy));
-        tokenInput.disabled = busy;
-        unlockButton.disabled = busy;
+        tokenInput.disabled = busy || !collection.managed;
+        unlockButton.disabled = busy || !collection.managed;
         lockButton.hidden = token === null;
         lockButton.textContent = unlocked ? "Lock administration" : "Cancel unlock";
         refreshButton.disabled = busy || !unlocked;
-        const blocked = busy || !unlocked || !inventoryReady || uncertain;
+        const blocked = !collection.managed || busy || !unlocked || !inventoryReady || uncertain;
         uploadControls.disabled = blocked;
         replaceControls.disabled = blocked;
         for (const button of actionButtons) { button.disabled = blocked; }
@@ -43,6 +58,7 @@
     function cancelReplacement() {
         target = null;
         targetLabel.textContent = "";
+        replacementFile.accept = collection.accept;
         replacementFile.value = "";
         byId("replacement-selection").textContent = "No file selected.";
         replacementPanel.hidden = true;
@@ -91,13 +107,13 @@
         const options = { method, headers: { Authorization: "Bearer " + token }, signal: controller.signal,
             cache: "no-store", credentials: "omit", redirect: "error" };
         if (method === "POST" || method === "PUT") {
-            options.headers["Content-Type"] = "text/plain; charset=utf-8";
+            options.headers["Content-Type"] = supportedFormat(filename).mime;
             options.body = file; // File/Blob bytes go directly to fetch, without text conversion.
         }
         const response = await fetch(url, options);
         if (!response.ok) { throw new HttpFailure(response.status); }
         if (response.status !== (method === "POST" ? 201 : 200)
-                || !response.headers.get("Content-Type")?.toLowerCase().startsWith("application/json")) {
+                || response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
             throw new Error("Unexpected response");
         }
         const data = await response.json();
@@ -123,13 +139,19 @@
             label.textContent = name;
             const actions = document.createElement("div");
             actions.className = "inventory-actions";
-            const view = document.createElement("a");
-            view.textContent = "View text";
-            view.href = "/document/view?" + new URLSearchParams({ name });
-            view.target = "_blank";
-            view.rel = "noopener";
-            view.setAttribute("aria-label", "View text of " + name + " (new tab)");
-            actions.appendChild(view);
+            const format = supportedFormat(name);
+            if (format) {
+                const badge = document.createElement("span");
+                badge.className = "collection-badge";
+                badge.textContent = format.label;
+                actions.appendChild(badge);
+            }
+            const query = new URLSearchParams({ name });
+            if (format?.label === "TXT") {
+                actions.appendChild(documentLink(name, "View text", "/document/view?" + query));
+            }
+            actions.appendChild(documentLink(name, "Read text", "/reader.html?" + query));
+            actions.appendChild(documentLink(name, "Download Original", "/document/download?" + query));
             for (const [text, handler] of [["Replace", () => selectReplacement(name)], ["Delete", () => remove(name)]]) {
                 const button = document.createElement("button");
                 button.type = "button";
@@ -147,6 +169,16 @@
         cancelReplacement();
         controls();
     }
+    function documentLink(name, label, href) {
+        const link = document.createElement("a");
+        link.textContent = label;
+        link.href = href;
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.setAttribute("aria-label", label + " of " + name + " (new tab)");
+        return link;
+    }
+
     function failure(error, mutation = false, confirmed = "") {
         if (error instanceof HttpFailure && (error.code === 401 || error.code === 403)) {
             pendingMutation = false; // An authoritative authorization rejection performed no mutation.
@@ -165,10 +197,11 @@
             inventoryReady = false;
             message("The change's completion is uncertain. It was not retried. Refresh the inventory and check the affected document before another change.", "warning");
         } else if (mutation) {
-            const explanations = { 400: "The server rejected the filename or text. Use valid UTF-8 .txt content without NUL characters.",
+            const explanations = { 400: "The server rejected the filename or document content. Check the selected " + choices + " file.",
                 404: "The target document no longer exists. Refresh the inventory.",
                 409: "That filename conflicts with an existing document. Refresh the inventory and choose another filename.",
-                413: "The file exceeds the server's 1 MiB limit.", 415: "The server requires raw UTF-8 plain text." };
+                413: "A server resource limit was exceeded. Check the file size, extraction limits and collection limits.",
+                415: "The server rejected the media type. Choose a supported " + choices + " file." };
             if (error.code === 404 || error.code === 409) { inventoryReady = false; }
             message(explanations[error.code], "error");
         } else {
@@ -188,12 +221,12 @@
         finally { finish(operation); }
     }
     function validFile(file) {
-        if (!file) { message("Choose one .txt file first.", "error"); return false; }
-        if (!/\.txt$/i.test(file.name)) { message("Choose a .txt file. Other document formats are not supported.", "error"); return false; }
+        if (!file) { message("Choose one " + choices + " file first.", "error"); return false; }
+        if (!supportedFormat(file.name)) { message("Choose a supported " + choices + " file.", "error"); return false; }
         if (file.size > MAX_BYTES) { message("Choose a file no larger than 1 MiB (1,048,576 bytes).", "error"); return false; }
         return true;
     }
-    function canChange() { return unlocked && !busy && inventoryReady && !uncertain; }
+    function canChange() { return collection.managed && unlocked && !busy && inventoryReady && !uncertain; }
     async function mutate(method, name, file) {
         if (!canChange()) { return; }
         const operation = begin("Updating the collection and search index…");
@@ -217,8 +250,11 @@
         finally { finish(operation); }
     }
     function selectReplacement(name) {
-        if (!canChange() || !names.includes(name)) { return; }
+        const format = supportedFormat(name);
+        if (!canChange() || !names.includes(name) || !format) { return; }
         cancelReplacement();
+        replacementFile.accept = format.accept;
+        byId("replacement-label").textContent = "Choose replacement " + format.label + " file";
         target = name;
         targetLabel.textContent = name;
         replacementPanel.hidden = false;
@@ -231,7 +267,7 @@
     }
     byId("unlock-form").addEventListener("submit", async event => {
         event.preventDefault();
-        if (busy || unlocked) { return; }
+        if (!collection.managed || busy || unlocked) { return; }
         if (!/^[A-Za-z0-9_-]{32,256}$/.test(tokenInput.value)) {
             tokenInput.value = "";
             message("Enter the configured 32–256 character administrator token using letters, digits, underscores or hyphens.", "error");
@@ -264,6 +300,10 @@
         if (!canChange() || !target || !names.includes(target)) { return; }
         const file = replacementFile.files[0];
         if (!validFile(file)) { return; }
+        if (supportedFormat(file.name) !== supportedFormat(target)) {
+            message("Choose a replacement with the same format as the managed document.", "error");
+            return;
+        }
         if (window.confirm('Replace the contents of "' + target + '" using "' + file.name + '"? The managed filename stays the same.')) {
             await mutate("PUT", target, file);
         }
@@ -285,5 +325,6 @@
         refreshButton.focus();
     });
     window.addEventListener("pagehide", () => lock("Administration locked after leaving the page.", false));
-    lock("Unlock to manage this server's document collection.", false);
+    lock(collection.managed ? "Unlock to manage this server's document collection."
+        : "Administration is unavailable because the server mode could not be verified.", false);
 })();

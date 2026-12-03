@@ -1,0 +1,40 @@
+/* Shared presentation for indexed documents and server-declared browser modes. */
+const DocumentUi = (() => {
+    "use strict";
+    const formats = new Map([
+        ["txt", Object.freeze({ label: "TXT", mime: "text/plain; charset=utf-8", accept: ".txt,text/plain" })],
+        ["pdf", Object.freeze({ label: "PDF", mime: "application/pdf", accept: ".pdf,application/pdf" })],
+        ["docx", Object.freeze({ label: "DOCX", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" })]
+    ]);
+    const labels = new Map([
+        ["default", "Fictional text collection"],
+        ["phrase-demo", "Phrase demo collection"],
+        ["showcase", "Showcase collection"],
+        ["managed", "Managed TXT collection"],
+        ["managed-mixed", "Managed TXT, PDF and DOCX collection"]
+    ]);
+
+    function format(name) {
+        const dot = name.lastIndexOf(".");
+        return dot > 0 ? formats.get(name.slice(dot + 1).toLowerCase()) : undefined;
+    }
+
+    function mode(value) {
+        const mixed = value === "managed-mixed";
+        const managed = mixed || value === "managed";
+        return { managed, mixed, label: labels.get(value) ?? "Document collection",
+            accept: managed ? (mixed ? [...formats.values()].map(entry => entry.accept).join(",") : formats.get("txt").accept) : "" };
+    }
+
+    async function canonicalText(response) {
+        const type = response.headers.get("Content-Type")?.trim();
+        if (!response.ok || !type || !/^text\/plain\s*;\s*charset\s*=\s*(?:utf-8|"utf-8")$/i.test(type)) {
+            throw new Error("Canonical text unavailable");
+        }
+        // Keep a leading BOM as part of the indexed string and preserve UTF-16 offsets.
+        return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await response.arrayBuffer());
+    }
+
+    return Object.freeze({ format, mode, canonicalText });
+})();

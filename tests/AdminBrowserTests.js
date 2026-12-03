@@ -10,8 +10,8 @@ let passed = 0;
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const file = (name = "notice.txt", size = 40) => ({ name, size });
 
-function client() {
-    const document = { activeElement: null };
+function client(mode = "managed") {
+    const document = { activeElement: null, body: { dataset: { collectionMode: mode } } };
     function element(tag = "div") {
         return {
             tagName: tag, children: [], listeners: {}, attributes: {}, dataset: {}, hidden: false, disabled: false,
@@ -59,7 +59,7 @@ function client() {
         Object.defineProperty(context, forbidden, { get() { throw new Error("Forbidden credential sink: " + forbidden); } });
     }
     Object.defineProperty(document, "cookie", { get() { throw new Error("Cookie access"); }, set() { throw new Error("Cookie access"); } });
-    vm.runInNewContext(source, context);
+    vm.runInNewContext(fs.readFileSync("web/document-ui.js", "utf8") + "\n" + source, context);
     return {
         get, requests, confirmations, timers, events, document,
         submit(id) { return get(id).listeners.submit({ preventDefault() {} }); },
@@ -170,7 +170,7 @@ async function main() {
     await test("Inventory sorts filenames and exposes only safely encoded text links", async () => {
         const page = client(); await page.unlock(["z.txt", "a & + %.txt"]);
         assert.deepEqual(page.names(), ["a & + %.txt", "z.txt"]);
-        const link = page.get("document-inventory").children[0].children[1].children[0];
+        const link = page.button(0, "View text");
         assert.equal(new URL(link.href, "http://127.0.0.1:8080").searchParams.get("name"), "a & + %.txt");
         assert.equal(link.rel, "noopener");
         assert.match(page.get("inventory-count").textContent, /^2 managed/);
@@ -208,6 +208,87 @@ async function main() {
         await completeChange(page, pending, 1, "POST", selected.name, [selected.name]);
         assert.match(page.get("admin-status").textContent, /now searchable/);
         assert.equal(page.get("upload-file").files.length, 0);
+    });
+    await test("Missing or unknown mode cannot unlock or issue administrative mutations", async () => {
+        for (const mode of [null, "unconfigured", "default", "managed-mixed?enabled=true"]) {
+            const page = client(mode);
+            page.get("admin-token").value = TOKEN;
+            await page.submit("unlock-form");
+            await page.submit("upload-form");
+            await page.submit("replace-form");
+            assert.equal(page.requests.length, 0);
+            assert.equal(page.get("unlock-admin").disabled, true);
+            assert.equal(page.get("upload-controls").disabled, true);
+            assert.equal(page.get("manager-workspace").hidden, true);
+        }
+    });
+    await test("Mixed admits original file objects with extension-controlled MIME and picker settings", async () => {
+        for (const [name, type] of [
+            ["a.TxT", "text/plain; charset=utf-8"], ["b.PdF", "application/pdf"],
+            ["বাংলা.DoCX", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]
+        ]) {
+            const page = client("managed-mixed");
+            await page.unlock();
+            assert.match(page.get("upload-file").accept, /\.txt.*\.pdf.*\.docx/);
+            assert.match(page.get("upload-formats").textContent, /1 MiB/);
+            const selected = { ...file(name, 1_048_576), type: "application/octet-stream" };
+            page.choose("upload-file", selected);
+            const pending = page.submit("upload-form");
+            assert.equal(page.requests[1].options.body, selected);
+            assert.equal(page.requests[1].options.headers["Content-Type"], type);
+            assert.equal(new URL(page.requests[1].url, "http://localhost").searchParams.get("name"), name);
+            await completeChange(page, pending, 1, "POST", name, [name]);
+            assert.deepEqual(page.names(), [name]);
+        }
+    });
+    await test("Mixed inventory shows format and safe reader/download links with raw view limited to TXT", async () => {
+        const page = client("managed-mixed");
+        const names = ['<img onerror="x">.pdf', "a.txt", "বাংলা.docx"];
+        await page.unlock(names);
+        assert.deepEqual(page.names(), names);
+        for (const [row, name] of names.entries()) {
+            const links = ["Read text", "Download Original"];
+            const expectedPaths = ["/reader.html", "/document/download"];
+            for (const [i, label] of links.entries()) {
+                const url = new URL(page.button(row, label).href, "http://localhost");
+                assert.equal(url.pathname, expectedPaths[i]);
+                assert.equal(url.searchParams.get("name"), name);
+            }
+            assert.equal(Boolean(page.button(row, "View text")), row === 1);
+            assert.equal(page.get("document-inventory").children[row].children[1].children[0].textContent,
+                ["PDF", "TXT", "DOCX"][row]);
+        }
+    });
+    await test("Mixed replacement requires the same format and rejects DOC before confirmation", async () => {
+        const page = client("managed-mixed");
+        await page.unlock(["exact.PDF"]);
+        page.button(0, "Replace").click();
+        assert.equal(page.get("replacement-file").accept, ".pdf,application/pdf");
+        page.choose("replacement-file", file("different.docx"));
+        await page.submit("replace-form");
+        page.choose("replacement-file", file("legacy.DOC"));
+        await page.submit("replace-form");
+        assert.equal(page.requests.length, 1);
+        assert.equal(page.confirmations.length, 0);
+        const replacement = file("new-local.pdf");
+        page.choose("replacement-file", replacement);
+        const pending = page.submit("replace-form");
+        const request = page.requests[1];
+        assert.equal(new URL(request.url, "http://localhost").searchParams.get("name"), "exact.PDF");
+        assert.equal(request.options.body, replacement);
+        assert.equal(request.options.headers["Content-Type"], "application/pdf");
+        await completeChange(page, pending, 1, "PUT", "exact.PDF", ["exact.PDF"]);
+    });
+    await test("413 can describe a collection or extraction limit without entering recovery", async () => {
+        const page = client("managed-mixed");
+        await page.unlock();
+        page.choose("upload-file", file("a.pdf"));
+        const pending = page.submit("upload-form");
+        page.respond(1, { error: "hidden internal detail" }, 413);
+        await pending;
+        assert.match(page.get("admin-status").textContent, /extraction limits and collection limits/);
+        assert.equal(page.get("recovery-panel").hidden, true);
+        assert.equal(page.get("upload-controls").disabled, false);
     });
     await test("Empty files and the inclusive 1 MiB client boundary are accepted", async () => {
         for (const size of [0, 1048576]) {

@@ -97,7 +97,7 @@ try {
     & (Join-Path $PSScriptRoot 'RunAdminHttpTests.ps1') -ClassPath $appPath -TestClassPath $testPath
     Assert-FreePort
 
-    foreach ($asset in 'web/app.js', 'web/highlight.js', 'web/reader.js', 'web/admin.js',
+    foreach ($asset in 'web/app.js', 'web/highlight.js', 'web/document-ui.js', 'web/reader.js', 'web/admin.js',
             'tests/BrowserClientTests.js', 'tests/HighlightPresentationTests.js', 'tests/AdminBrowserTests.js') {
         & $node --check $asset
         if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed: $asset" }

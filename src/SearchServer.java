@@ -70,7 +70,14 @@ public class SearchServer {
             }
             System.out.println("Collection: " + collection);
             System.out.println("Indexed " + engine.getDocumentCount() + " documents.");
-            Map<String, BrowserAsset> assets = mixed ? Map.of() : loadBrowserAssets(managed);
+            String collectionMode = switch (collection) {
+                case "data/managed-mixed" -> "managed-mixed";
+                case "data/managed" -> "managed";
+                case "data/phrase_samples" -> "phrase-demo";
+                case "data/showcase" -> "showcase";
+                default -> "default";
+            };
+            Map<String, BrowserAsset> assets = loadBrowserAssets(managed, collectionMode);
 
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 8080), 0);
             workers = new ThreadPoolExecutor(4, 4, 0, TimeUnit.MILLISECONDS,
@@ -144,25 +151,28 @@ public class SearchServer {
 
     private record BrowserAsset(String content, String mediaType) { }
 
-    private static Map<String, BrowserAsset> loadBrowserAssets(boolean managed) throws IOException {
+    private static Map<String, BrowserAsset> loadBrowserAssets(boolean managed, String mode) throws IOException {
         Map<String, BrowserAsset> assets = new HashMap<>();
-        loadBrowserAsset(assets, "index.html", "/");
-        for (String file : List.of("app.js", "styles.css", "reader.html", "reader.js", "highlight.js")) {
-            loadBrowserAsset(assets, file, "/" + file);
+        loadBrowserAsset(assets, "index.html", "/", mode);
+        for (String file : List.of("app.js", "styles.css", "reader.html", "reader.js", "highlight.js", "document-ui.js")) {
+            loadBrowserAsset(assets, file, "/" + file, mode);
         }
         if (managed) {
             for (String file : List.of("admin.html", "admin.js", "admin.css")) {
-                loadBrowserAsset(assets, file, "/" + file);
+                loadBrowserAsset(assets, file, "/" + file, mode);
             }
         }
         return Map.copyOf(assets);
     }
 
-    private static void loadBrowserAsset(Map<String, BrowserAsset> assets, String file, String path) throws IOException {
+    private static void loadBrowserAsset(Map<String, BrowserAsset> assets, String file, String path, String mode) throws IOException {
         String mediaType = file.endsWith(".html") ? "text/html"
                 : file.endsWith(".css") ? "text/css" : "text/javascript";
-        assets.put(path, new BrowserAsset(Files.readString(Path.of("web", file), StandardCharsets.UTF_8),
-                mediaType + "; charset=utf-8"));
+        String content = Files.readString(Path.of("web", file), StandardCharsets.UTF_8);
+        if (file.equals("index.html") || file.equals("admin.html")) {
+            content = content.replace("data-collection-mode=\"unconfigured\"", "data-collection-mode=\"" + mode + "\"");
+        }
+        assets.put(path, new BrowserAsset(content, mediaType + "; charset=utf-8"));
     }
 
     private static void sendDocument(HttpExchange exchange, SearchEngine engine, String path) throws IOException {

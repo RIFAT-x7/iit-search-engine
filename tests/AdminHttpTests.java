@@ -51,6 +51,7 @@ public class AdminHttpTests {
                 for (String[] mode : new String[][] {{}, {"--phrase-demo"}, {"--showcase"}}) {
                     try (var server = SearchServer.start(mode)) {
                         status(get("/health"), 200);
+                        assertPageMode("/?mode=managed-mixed", "index.html", mode.length == 0 ? "default" : mode[0].substring(2));
                         check(search("alpha", "keyword").statusCode() == 200, "Public search");
                         for (String method : List.of("GET", "POST", "PUT", "DELETE")) {
                             status(request(method, ROUTE + "?name=a.txt", utf8("alpha"), true, "text/plain"), 404);
@@ -114,10 +115,14 @@ public class AdminHttpTests {
     private static void managedTests() throws Exception {
         try (var server = SearchServer.start(new String[] {"--managed"})) {
             run("Managed mode serves the manager assets without credentials in their contents", () -> {
+                assertPageMode("/?mode=managed-mixed", "index.html", "managed");
+                assertPageMode("/admin.html?mode=managed-mixed", "admin.html", "managed");
                 for (String asset : List.of("admin.html", "admin.js", "admin.css")) {
                     var response = get("/" + asset);
                     status(response, 200);
-                    check(Arrays.equals(response.body(), Files.readAllBytes(Path.of("web", asset))), "Asset bytes");
+                    String expected = Files.readString(Path.of("web", asset), StandardCharsets.UTF_8)
+                            .replace("data-collection-mode=\"unconfigured\"", "data-collection-mode=\"managed\"");
+                    check(text(response).equals(expected), "Asset bytes");
                     check(!text(response).contains(TOKEN), "Credential in an asset");
                     check(response.headers().firstValue("Cache-Control").orElse("").equals("no-store"), "Asset cache policy");
                     check(response.headers().firstValue("X-Content-Type-Options").orElse("").equals("nosniff"), "Asset MIME guard");
@@ -379,11 +384,8 @@ public class AdminHttpTests {
         byte[] txt = utf8("\ufeff" + canonical + "\r\n");
         byte[] pdf = PdfTextExtractorTests.pdf(canonical);
         byte[] docx = DocxTextExtractorTests.documentWithText(unicode);
-        Path web = Path.of("web");
-        Path saved = Path.of("web.saved");
-        Files.move(web, saved);
         try (var server = SearchServer.start(new String[] {"--managed-mixed"})) {
-            run("Mixed mode starts without browser assets and owns an independent collection", () -> {
+            run("Mixed mode serves the browser assets with its actual capability and owns a separate collection", () -> {
                 status(get("/health"), 200);
                 status(request("GET", ROUTE, null, false, null), 401);
                 check(text(request("GET", ROUTE, null, true, null)).equals("{\"documents\":[]}"), "Mixed inventory");
@@ -392,11 +394,27 @@ public class AdminHttpTests {
                 try (DocumentStore unused = DocumentStore.openMixed(MIXED_ROOT)) {
                     throw new AssertionError("Mixed mode did not own the collection lock");
                 } catch (IOException expected) { }
-                for (String path : List.of("/", "/app.js", "/styles.css", "/reader.html", "/reader.js",
-                        "/highlight.js", "/admin.html", "/admin.js", "/admin.css")) {
-                    status(get(path), 404);
-                    status(request("POST", path, null, true, null), 404);
+                assertPageMode("/?mode=managed", "index.html", "managed-mixed");
+                assertPageMode("/admin.html?mode=default", "admin.html", "managed-mixed");
+                for (String file : List.of("app.js", "styles.css", "reader.html", "reader.js",
+                        "highlight.js", "document-ui.js", "admin.js", "admin.css")) {
+                    var asset = get("/" + file);
+                    status(asset, 200);
+                    check(Arrays.equals(asset.body(), Files.readAllBytes(Path.of("web", file))), "Wrong asset bytes for " + file);
+                    if (file.startsWith("admin.")) {
+                        check(header(asset, "Cache-Control").equals("no-store")
+                                && header(asset, "X-Content-Type-Options").equals("nosniff")
+                                && header(asset, "Content-Security-Policy").contains("frame-ancestors 'none'"),
+                                "Manager security headers");
+                    }
                 }
+                for (String path : List.of("/", "/app.js", "/styles.css", "/reader.html", "/reader.js",
+                        "/highlight.js", "/document-ui.js", "/admin.html", "/admin.js", "/admin.css")) {
+                    var rejection = request("POST", path, null, true, null);
+                    status(rejection, 405);
+                    check(header(rejection, "Allow").equals("GET"), "Browser asset Allow");
+                }
+                status(get("/document-ui.js/extra"), 404);
             });
             run("Mixed administration keeps auth, Host, Origin, method and exact route checks", () -> {
                 status(custom("GET", ROUTE, null, "Authorization", "Bearer " + TOKEN,
@@ -547,7 +565,7 @@ public class AdminHttpTests {
                 status(get("/document/download?name=" + encode("বাংলা.DoCx")), 404);
                 check(!Files.exists(MIXED_ROOT.resolve("বাংলা.DoCx")), "Deleted original remains");
             });
-        } finally { Files.move(saved, web); }
+        }
         run("Mixed restart restores the replacement and keeps stores separate", () -> {
             try (var server = SearchServer.start(new String[] {"--managed-mixed"})) {
                 assertCanonical("b.PdF", utf8("fresh mixed content"));
@@ -586,6 +604,23 @@ public class AdminHttpTests {
                 check(!Files.exists(MIXED_ROOT.resolve("overflow.txt")), "Byte limit touched storage");
             }
         });
+    }
+
+    private static void assertPageMode(String route, String file, String mode) throws Exception {
+        var response = get(route);
+        status(response, 200);
+        String expected = Files.readString(Path.of("web", file), StandardCharsets.UTF_8)
+                .replace("data-collection-mode=\"unconfigured\"", "data-collection-mode=\"" + mode + "\"");
+        check(expected.contains("data-collection-mode=\"" + mode + "\"")
+                && text(response).equals(expected) && !text(response).contains(TOKEN),
+                "Wrong server-controlled mode or page bytes for " + file);
+        check(header(response, "Content-Type").equals("text/html; charset=utf-8"), "Page content type");
+        if (file.equals("admin.html")) {
+            check(header(response, "Cache-Control").equals("no-store")
+                    && header(response, "X-Content-Type-Options").equals("nosniff")
+                    && header(response, "Content-Security-Policy").contains("frame-ancestors 'none'"),
+                    "Manager page security headers");
+        }
     }
 
     private static void overlappingMixedReads(SearchServer.RunningServer server, byte[] original, String canonical)
