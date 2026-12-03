@@ -153,6 +153,12 @@ public final class DocumentStore implements AutoCloseable {
 
     public int getMaxDocumentBytes() { return maxDocumentBytes; }
 
+    boolean admitsMixedFormats() { return admission == Admission.MIXED; }
+
+    static final class CollectionLimitException extends IOException {
+        CollectionLimitException(String message) { super(message); }
+    }
+
     public synchronized void add(String filename, byte[] content) throws IOException {
         add(filename, byteInput(content));
     }
@@ -301,7 +307,7 @@ public final class DocumentStore implements AutoCloseable {
 
         Preparation(int size) throws IOException {
             if (admission == Admission.MIXED && size > MAX_MIXED_DOCUMENTS) {
-                throw new IOException("Managed collection exceeds the document count limit.");
+                throw new CollectionLimitException("Managed collection exceeds the document count limit.");
             }
         }
 
@@ -315,7 +321,7 @@ public final class DocumentStore implements AutoCloseable {
                 originalBytes += bytes.length;
                 textUnits += text.length();
                 if (textUnits > MAX_MIXED_TEXT_UNITS) {
-                    throw new IOException("Managed collection exceeds the canonical text limit.");
+                    throw new CollectionLimitException("Managed collection exceeds the canonical text limit.");
                 }
                 remainingPositions -= candidate.add(name, format, bytes, text, remainingPositions);
             } else {
@@ -345,7 +351,7 @@ public final class DocumentStore implements AutoCloseable {
                 }
                 names.add(name);
                 if (admission == Admission.MIXED && names.size() > MAX_MIXED_DOCUMENTS) {
-                    throw new IOException("Managed collection exceeds the document count limit.");
+                    throw new CollectionLimitException("Managed collection exceeds the document count limit.");
                 }
             }
         }
@@ -354,7 +360,11 @@ public final class DocumentStore implements AutoCloseable {
 
     private void verifyVisible(SearchEngine.EngineState expected) throws IOException {
         checkLocations();
-        List<String> names = visibleNames();
+        List<String> names;
+        try { names = visibleNames(); }
+        catch (CollectionLimitException drift) {
+            throw new IOException("Collection changed outside DocumentStore; call reload().", drift);
+        }
         if (!expected.names().equals(new HashSet<>(names))) {
             throw new IOException("Collection changed outside DocumentStore; call reload().");
         }
@@ -390,8 +400,8 @@ public final class DocumentStore implements AutoCloseable {
         }
     }
 
-    private static IOException collectionByteLimit() {
-        return new IOException("Managed collection exceeds the original byte limit.");
+    private static CollectionLimitException collectionByteLimit() {
+        return new CollectionLimitException("Managed collection exceeds the original byte limit.");
     }
 
     private InputLimit inputLimit(DocumentFormat format, int remainingBytes) {
@@ -482,7 +492,7 @@ public final class DocumentStore implements AutoCloseable {
         }
     }
 
-    private DocumentFormat validateFilename(String name) {
+    DocumentFormat validateFilename(String name) {
         validateBasename(name);
         return admission.format(name);
     }

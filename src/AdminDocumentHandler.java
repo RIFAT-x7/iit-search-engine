@@ -77,10 +77,13 @@ final class AdminDocumentHandler implements HttpHandler {
                         if (body.read() != -1) { throw new IllegalArgumentException(); }
                         store.delete(name);
                     } else {
-                        if (!supportedContentType(singleHeader(exchange, "Content-Type"))
+                        boolean mixed = store.admitsMixedFormats();
+                        DocumentFormat format = mixed ? store.validateFilename(name) : DocumentFormat.TXT;
+                        if (!supportedContentType(singleHeader(exchange, "Content-Type"), format)
                                 || (exchange.getRequestHeaders().containsKey("Content-Encoding")
                                 && !"identity".equalsIgnoreCase(singleHeader(exchange, "Content-Encoding")))) {
-                            error(exchange, 415, "Use raw text/plain UTF-8 content.");
+                            error(exchange, 415, mixed ? "Use the media type for the requested document format and identity encoding."
+                                    : "Use raw text/plain UTF-8 content.");
                             return;
                         }
                         checkContentLength(exchange);
@@ -94,6 +97,12 @@ final class AdminDocumentHandler implements HttpHandler {
                 }
             } catch (BodyTooLarge oversized) {
                 error(exchange, 413, "Document exceeds the byte limit.");
+                return;
+            } catch (DocumentStore.CollectionLimitException limit) {
+                error(exchange, 413, "Managed collection resource limit exceeded.");
+                return;
+            } catch (DocumentExtractionException extraction) {
+                extractionError(exchange, extraction.reason());
                 return;
             } catch (MalformedBody malformed) {
                 error(exchange, 400, "Invalid request body.");
@@ -142,11 +151,29 @@ final class AdminDocumentHandler implements HttpHandler {
         return values != null && values.size() == 1 ? values.getFirst() : null;
     }
 
-    private static boolean supportedContentType(String value) {
+    private static boolean supportedContentType(String value, DocumentFormat format) {
         if (value == null) { return false; }
+        if (format != DocumentFormat.TXT) {
+            return format.originalMediaType().equalsIgnoreCase(value.trim());
+        }
         String[] parts = value.toLowerCase(Locale.ROOT).split(";", -1);
         if (!"text/plain".equals(parts[0].trim()) || parts.length > 2) { return false; }
         return parts.length == 1 || parts[1].trim().matches("charset\\s*=\\s*(utf-8|\"utf-8\")");
+    }
+
+    private static void extractionError(HttpExchange exchange, DocumentExtractionException.Reason reason) throws IOException {
+        switch (reason) {
+            case INVALID_PDF, ENCRYPTED_OR_RESTRICTED, NO_MEANINGFUL_TEXT,
+                    INVALID_DOCX, UNSUPPORTED_DOCX, DOCX_NO_MEANINGFUL_TEXT ->
+                    error(exchange, 400, "Invalid or unsupported document content.");
+            case INPUT_LIMIT, PAGE_LIMIT, TEXT_LIMIT, TOKEN_LIMIT, DOCX_INPUT_LIMIT,
+                    DOCX_ARCHIVE_LIMIT, DOCX_XML_LIMIT, DOCX_TEXT_LIMIT, DOCX_TOKEN_LIMIT ->
+                    error(exchange, 413, "Document extraction resource limit exceeded.");
+            case PARSER_FAILURE, DOCX_PARSER_FAILURE ->
+                    error(exchange, 503, "Document extraction is unavailable.");
+            case INVALID_DOC, DOC_INPUT_LIMIT, DOC_TEXT_LIMIT, DOC_TOKEN_LIMIT, DOC_PARSER_FAILURE ->
+                    error(exchange, 500, "Document operation failed.");
+        }
     }
 
     private void checkContentLength(HttpExchange exchange) throws BodyTooLarge {

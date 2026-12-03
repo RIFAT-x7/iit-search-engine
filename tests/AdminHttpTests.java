@@ -26,6 +26,9 @@ public class AdminHttpTests {
     private static final String ROUTE = "/admin/documents";
     private static final String TOKEN = System.getenv("IIT_SEARCH_ADMIN_TOKEN");
     private static final Path ROOT = Path.of("data", "managed");
+    private static final Path MIXED_ROOT = Path.of("data", "managed-mixed");
+    private static final String PDF = "application/pdf";
+    private static final String DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     private static final byte[] ORIGINAL = utf8("\ufeffalpha alpha obsolete old phrase\r\nবাংলা\n");
     private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private static int passed;
@@ -102,6 +105,7 @@ public class AdminHttpTests {
                     try (DocumentStore probe = new DocumentStore(ROOT)) { probe.listDocumentNames(); }
                 } finally { Files.move(saved, asset); }
             });
+            mixedTests();
         }
         System.out.println("Administrative HTTP: total passed: " + passed + "; total failed: " + failed);
         if (failed > 0) { System.exit(1); }
@@ -366,6 +370,302 @@ public class AdminHttpTests {
                 check(Files.readString(ROOT.resolve("persist.txt")).equals("persistent restart content"), "Persistent upload");
             });
         }
+    }
+
+
+    private static void mixedTests() throws Exception {
+        String canonical = "alpha and beta alpha";
+        String unicode = canonical + " বাংলা";
+        byte[] txt = utf8("\ufeff" + canonical + "\r\n");
+        byte[] pdf = PdfTextExtractorTests.pdf(canonical);
+        byte[] docx = DocxTextExtractorTests.documentWithText(unicode);
+        Path web = Path.of("web");
+        Path saved = Path.of("web.saved");
+        Files.move(web, saved);
+        try (var server = SearchServer.start(new String[] {"--managed-mixed"})) {
+            run("Mixed mode starts without browser assets and owns an independent collection", () -> {
+                status(get("/health"), 200);
+                status(request("GET", ROUTE, null, false, null), 401);
+                check(text(request("GET", ROUTE, null, true, null)).equals("{\"documents\":[]}"), "Mixed inventory");
+                check(names(search("serialized", "keyword")).isEmpty(), "TXT-only collection leaked");
+                check(Files.readString(ROOT.resolve("b.txt")).contains("serialized"), "TXT-only original changed");
+                try (DocumentStore unused = DocumentStore.openMixed(MIXED_ROOT)) {
+                    throw new AssertionError("Mixed mode did not own the collection lock");
+                } catch (IOException expected) { }
+                for (String path : List.of("/", "/app.js", "/styles.css", "/reader.html", "/reader.js",
+                        "/highlight.js", "/admin.html", "/admin.js", "/admin.css")) {
+                    status(get(path), 404);
+                    status(request("POST", path, null, true, null), 404);
+                }
+            });
+            run("Mixed administration keeps auth, Host, Origin, method and exact route checks", () -> {
+                status(custom("GET", ROUTE, null, "Authorization", "Bearer " + TOKEN,
+                        "Authorization", "Bearer " + TOKEN), 401);
+                status(custom("POST", ROUTE + "?name=forbidden.pdf", pdf, "Authorization", "Bearer " + TOKEN,
+                        "Origin", "https://example.invalid", "Content-Type", PDF), 403);
+                status(custom("GET", ROUTE, null, "Authorization", "Bearer " + TOKEN,
+                        "Origin", BASE, "Origin", BASE), 403);
+                check(raw("GET " + ROUTE + " HTTP/1.1\r\nHost: foreign.invalid\r\nAuthorization: Bearer "
+                        + TOKEN + "\r\n\r\n").startsWith("HTTP/1.1 403"), "Foreign Host");
+                status(request("PATCH", ROUTE, null, true, null), 405);
+                status(request("GET", ROUTE + "/", null, true, null), 404);
+                status(request("POST", ROUTE + "?name=twice.pdf&name=other.pdf", pdf, true, PDF), 400);
+                status(request("POST", ROUTE + "?name=..%2Fescape.pdf", pdf, true, PDF), 400);
+                status(request("POST", ROUTE + "?name=CON.pdf", pdf, true, PDF), 400);
+            });
+            run("Raw TXT, PDF and DOCX upload with exact names and sorted inventory", () -> {
+                var created = upload("POST", "a.TxT", txt, "text/plain; CHARSET=\"UTF-8\"");
+                status(created, 201);
+                check(text(created).equals("{\"status\":\"created\",\"filename\":\"a.TxT\"}"), "Create schema");
+                status(upload("POST", "b.PdF", pdf, "Application/PDF"), 201);
+                status(custom("POST", ROUTE + "?name=" + encode("বাংলা.DoCx"), docx, "Authorization",
+                        "Bearer " + TOKEN, "Content-Type", DOCX, "Content-Encoding", "Identity", "Origin", BASE), 201);
+                status(upload("POST", "empty.txt", new byte[0], "text/plain"), 201);
+                status(upload("POST", "other.txt", utf8("omega beta"), "text/plain"), 201);
+                var inventory = request("GET", ROUTE, null, true, null);
+                status(inventory, 200);
+                check(text(inventory).equals("{\"documents\":[\"a.TxT\",\"b.PdF\",\"empty.txt\",\"other.txt\",\"বাংলা.DoCx\"]}"),
+                        "Sorted string inventory");
+                status(upload("POST", "B.pdf", pdf, PDF), 409);
+                status(upload("PUT", "b.pdf", pdf, PDF), 404);
+            });
+            run("Mixed ranking, phrase, Boolean precedence and top-K retain existing semantics", () -> {
+                var keyword = search("alpha beta alpha", "keyword");
+                check(names(keyword).equals(List.of("a.TxT", "b.PdF", "বাংলা.DoCx", "other.txt")), "Mixed ranking");
+                double alpha = Math.log(6.0 / 4.0) + 1.0;
+                double beta = Math.log(6.0 / 5.0) + 1.0;
+                var scores = results(keyword);
+                for (int i = 0; i < scores.size(); i++) {
+                    double expected = i < 3 ? 2 * alpha + beta : beta;
+                    check(scores.get(i).endsWith(",\"score\":" + expected + "}"), "Raw TF-IDF score");
+                }
+                assertTopK("alpha beta alpha");
+                check(names(search("alpha and beta", "phrase")).equals(List.of("a.TxT", "b.PdF", "বাংলা.DoCx")),
+                        "Phrase positions");
+                check(names(search("omega OR alpha AND beta", "boolean"))
+                        .equals(List.of("a.TxT", "b.PdF", "other.txt", "বাংলা.DoCx")), "Boolean precedence");
+            });
+            run("Canonical responses preserve exact UTF-8, empty TXT and strict routing", () -> {
+                assertCanonical("a.TxT", txt);
+                assertCanonical("b.PdF", utf8(canonical));
+                assertCanonical("বাংলা.DoCx", utf8(unicode));
+                assertCanonical("empty.txt", new byte[0]);
+                status(get("/document/text?name=b.pdf"), 404);
+                status(get("/document/text?name=b.PdF&extra=1"), 400);
+                status(get("/document/text?name=%FF"), 400);
+                status(get("/document/text?name=%2e%2e%2fx.pdf"), 400);
+                status(get("/document/text/?name=b.PdF"), 404);
+                var head = request("HEAD", "/document/text?name=b.PdF", null, false, null);
+                status(head, 405);
+                check(header(head, "Allow").equals("GET"), "Canonical Allow");
+            });
+            run("Downloads preserve exact originals and binary view is refused", () -> {
+                assertDownload("a.TxT", txt, "text/plain; charset=utf-8", "a.TxT");
+                assertDownload("b.PdF", pdf, PDF, "b.PdF");
+                assertDownload("বাংলা.DoCx", docx, DOCX, "_____.DoCx");
+                var view = get("/document/view?name=a.TxT");
+                status(view, 200);
+                check(Arrays.equals(view.body(), txt) && header(view, "Content-Disposition").isEmpty(), "TXT view changed");
+                for (String name : List.of("b.PdF", "বাংলা.DoCx")) {
+                    var response = get("/document/view?name=" + encode(name));
+                    status(response, 415);
+                    check(header(response, "Content-Type").equals("application/json; charset=utf-8")
+                            && text(response).contains("/document/text") && text(response).contains("/document/download")
+                            && header(response, "Content-Disposition").isEmpty(), "Binary view response");
+                }
+            });
+            run("MIME, byte-format and legacy DOC rejection preserve the collection", () -> {
+                status(upload("POST", "bad.pdf", pdf, "text/plain"), 415);
+                status(upload("POST", "bad.pdf", pdf, PDF + "; charset=utf-8"), 415);
+                status(upload("POST", "bad.docx", docx, DOCX + "; a=b"), 415);
+                status(custom("POST", ROUTE + "?name=bad.pdf", pdf, "Authorization", "Bearer " + TOKEN,
+                        "Content-Type", PDF, "Content-Type", PDF), 415);
+                status(custom("POST", ROUTE + "?name=bad.pdf", pdf, "Authorization", "Bearer " + TOKEN,
+                        "Content-Type", PDF, "Content-Encoding", "gzip"), 415);
+                status(custom("POST", ROUTE + "?name=bad.pdf", pdf, "Authorization", "Bearer " + TOKEN,
+                        "Content-Type", PDF, "Content-Encoding", "identity", "Content-Encoding", "identity"), 415);
+                status(upload("POST", "legacy.DOC", docx, "application/msword"), 400);
+                status(upload("POST", "unknown.bin", pdf, PDF), 400);
+                status(upload("POST", "bad.docx", pdf, DOCX), 400);
+                status(upload("POST", "bad.pdf", utf8("not a PDF"), PDF), 400);
+                status(upload("PUT", "b.PdF", docx, PDF), 400);
+                status(upload("PUT", "b.PdF", docx, DOCX), 415);
+                status(upload("POST", "blank.pdf", PdfTextExtractorTests.pdf((String) null), PDF), 400);
+                status(upload("POST", "blank.docx", DocxTextExtractorTests.documentWithText(" "), DOCX), 400);
+                check(Arrays.equals(Files.readAllBytes(MIXED_ROOT.resolve("b.PdF")), pdf), "PDF changed after rejection");
+                assertCanonical("b.PdF", utf8(canonical));
+                status(get("/document/text?name=bad.pdf"), 404);
+            });
+            run("Mixed declared, streamed and parser resource limits return sanitized 413", () -> {
+                int cap = DocumentStore.DEFAULT_MAX_DOCUMENT_BYTES;
+                String oversized = raw("POST " + ROUTE + "?name=large.pdf HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nAuthorization: Bearer "
+                        + TOKEN + "\r\nContent-Type: " + PDF + "\r\nContent-Length: " + (cap + 1) + "\r\n\r\n");
+                check(oversized.startsWith("HTTP/1.1 413"), "Declared binary size");
+                status(chunked("large.pdf", PDF, Arrays.copyOf(pdf, cap + 1)), 413);
+                status(chunked("chunked.pdf", PDF, pdf), 201);
+                status(upload("DELETE", "chunked.pdf", null, null), 200);
+                var pages = upload("POST", "pages.pdf", PdfTextExtractorTests.pdf(new String[51]), PDF);
+                status(pages, 413);
+                check(text(pages).equals("{\"error\":\"Document extraction resource limit exceeded.\"}"), "Parser limit classification");
+                check(!Files.exists(MIXED_ROOT.resolve("large.pdf")) && !Files.exists(MIXED_ROOT.resolve("pages.pdf")),
+                        "Resource rejection touched disk");
+            });
+            run("Collection text and position limits return 413 with no publication", () -> {
+                byte[] blanks = utf8(" ".repeat(1_000_000));
+                status(upload("POST", "units.txt", blanks, "text/plain"), 201);
+                var units = upload("POST", "excess.txt", blanks, "text/plain");
+                status(units, 413);
+                check(text(units).equals("{\"error\":\"Managed collection resource limit exceeded.\"}"), "Text unit classification");
+                status(upload("DELETE", "units.txt", null, null), 200);
+                status(upload("POST", "positions.txt", utf8("a ".repeat(500_000)), "text/plain"), 413);
+                check(!Files.exists(MIXED_ROOT.resolve("excess.txt")) && !Files.exists(MIXED_ROOT.resolve("positions.txt")),
+                        "Collection limit changed originals");
+            });
+            run("Failed mixed post-move verification rolls back exact bytes with 503", () -> {
+                DocumentStore store = ownedStore(server);
+                Field field = afterMoveField();
+                Object previous = field.get(store);
+                byte[] updated = PdfTextExtractorTests.pdf("rollback mixed");
+                field.set(store, (DocumentStore.AfterMove) () -> {
+                    check(Arrays.equals(Files.readAllBytes(MIXED_ROOT.resolve("b.PdF")), updated), "Move did not occur");
+                    throw new IOException("Injected post-move failure");
+                });
+                try {
+                    status(upload("PUT", "b.PdF", updated, PDF), 503);
+                    check(Arrays.equals(Files.readAllBytes(MIXED_ROOT.resolve("b.PdF")), pdf), "Rollback did not restore PDF");
+                    assertCanonical("b.PdF", utf8(canonical));
+                    assertDownload("b.PdF", pdf, PDF, "b.PdF");
+                } finally { field.set(store, previous); }
+            });
+            run("Mixed reads complete against the published generation during replacement", () ->
+                    overlappingMixedReads(server, pdf, canonical));
+            run("Mixed deletion preserves its status schema and removes both reads", () -> {
+                var deleted = upload("DELETE", "বাংলা.DoCx", null, null);
+                status(deleted, 200);
+                check(text(deleted).equals("{\"status\":\"deleted\",\"filename\":\"বাংলা.DoCx\"}"), "Delete schema");
+                status(get("/document/text?name=" + encode("বাংলা.DoCx")), 404);
+                status(get("/document/download?name=" + encode("বাংলা.DoCx")), 404);
+                check(!Files.exists(MIXED_ROOT.resolve("বাংলা.DoCx")), "Deleted original remains");
+            });
+        } finally { Files.move(saved, web); }
+        run("Mixed restart restores the replacement and keeps stores separate", () -> {
+            try (var server = SearchServer.start(new String[] {"--managed-mixed"})) {
+                assertCanonical("b.PdF", utf8("fresh mixed content"));
+                check(names(search("fresh", "keyword")).equals(List.of("b.PdF")), "Mixed reconstructed index");
+                status(get("/document/text?name=" + encode("বাংলা.DoCx")), 404);
+                for (String name : List.of("a.TxT", "b.PdF", "empty.txt", "other.txt")) {
+                    status(upload("DELETE", name, null, null), 200);
+                }
+            }
+            try (var server = SearchServer.start(new String[] {"--managed"})) {
+                status(get("/admin.html"), 200);
+                status(upload("POST", "b.PdF", pdf, PDF), 415);
+                status(get("/document/text?name=b.PdF"), 404);
+                assertCanonical("b.txt", Files.readAllBytes(ROOT.resolve("b.txt")));
+            }
+        });
+        run("Mixed document count and aggregate original bytes map to 413", () -> {
+            for (int i = 0; i < 100; i++) { Files.createFile(MIXED_ROOT.resolve("count-" + i + ".txt")); }
+            try (var server = SearchServer.start(new String[] {"--managed-mixed"})) {
+                status(upload("POST", "overflow.txt", utf8("overflow"), "text/plain"), 413);
+                check(!Files.exists(MIXED_ROOT.resolve("overflow.txt")), "Count limit touched storage");
+                Path external = Files.createFile(MIXED_ROOT.resolve("external.txt"));
+                try {
+                    status(upload("DELETE", "count-0.txt", null, null), 503);
+                    check(Files.exists(MIXED_ROOT.resolve("count-0.txt")), "External drift allowed a mutation");
+                } finally { Files.delete(external); }
+            } finally {
+                for (int i = 0; i < 100; i++) { Files.delete(MIXED_ROOT.resolve("count-" + i + ".txt")); }
+            }
+            byte[] exact = PdfTextExtractorTests.exactLimitPdf();
+            for (int i = 0; i < 32; i++) { Files.write(MIXED_ROOT.resolve("volume-" + i + ".pdf"), exact); }
+            try (var server = SearchServer.start(new String[] {"--managed-mixed"})) {
+                status(upload("POST", "overflow.txt", utf8("overflow"), "text/plain"), 413);
+                status(upload("PUT", "volume-0.pdf", exact, PDF), 200);
+                assertDownload("volume-0.pdf", exact, PDF, "volume-0.pdf");
+                check(!Files.exists(MIXED_ROOT.resolve("overflow.txt")), "Byte limit touched storage");
+            }
+        });
+    }
+
+    private static void overlappingMixedReads(SearchServer.RunningServer server, byte[] original, String canonical)
+            throws Exception {
+        DocumentStore store = ownedStore(server);
+        Field field = afterMoveField();
+        Object previous = field.get(store);
+        byte[] updated = PdfTextExtractorTests.pdf("fresh mixed content");
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        field.set(store, (DocumentStore.AfterMove) () -> {
+            entered.countDown();
+            try {
+                if (!release.await(10, TimeUnit.SECONDS)) { throw new IOException("Mixed writer gate timed out"); }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException(interrupted);
+            }
+        });
+        var update = CLIENT.sendAsync(build("PUT", ROUTE + "?name=b.PdF", updated, true, PDF),
+                HttpResponse.BodyHandlers.ofByteArray());
+        try {
+            try {
+                check(entered.await(5, TimeUnit.SECONDS) && !update.isDone(), "Writer did not pause");
+                check(Arrays.equals(Files.readAllBytes(MIXED_ROOT.resolve("b.PdF")), updated), "Move missing while paused");
+                assertCanonical("b.PdF", utf8(canonical));
+                assertDownload("b.PdF", original, PDF, "b.PdF");
+            } finally { release.countDown(); }
+            var response = update.get(10, TimeUnit.SECONDS);
+            status(response, 200);
+            check(text(response).equals("{\"status\":\"replaced\",\"filename\":\"b.PdF\"}"), "Replace schema");
+            assertCanonical("b.PdF", utf8("fresh mixed content"));
+            assertDownload("b.PdF", updated, PDF, "b.PdF");
+        } finally {
+            release.countDown();
+            field.set(store, previous);
+        }
+    }
+
+    private static Field afterMoveField() throws ReflectiveOperationException {
+        Field field = DocumentStore.class.getDeclaredField("afterMove");
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static HttpResponse<byte[]> upload(String method, String name, byte[] bytes, String type) throws Exception {
+        return request(method, ROUTE + "?name=" + encode(name), bytes, true, type);
+    }
+
+    private static HttpResponse<byte[]> chunked(String name, String type, byte[] bytes) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(BASE + ROUTE + "?name=" + encode(name)))
+                .timeout(Duration.ofSeconds(8)).header("Authorization", "Bearer " + TOKEN)
+                .header("Content-Type", type)
+                .POST(HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(bytes))).build();
+        return CLIENT.send(request, HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private static void assertCanonical(String name, byte[] bytes) throws Exception {
+        var response = get("/document/text?name=" + encode(name));
+        status(response, 200);
+        check(Arrays.equals(response.body(), bytes), "Canonical bytes for " + name);
+        check(header(response, "Content-Length").equals(Integer.toString(bytes.length)), "Canonical byte length");
+        check(header(response, "Content-Type").equals("text/plain; charset=utf-8")
+                && header(response, "X-Content-Type-Options").equals("nosniff")
+                && header(response, "Cache-Control").equals("no-store")
+                && header(response, "Content-Disposition").isEmpty(), "Canonical headers");
+    }
+
+    private static void assertDownload(String name, byte[] bytes, String type, String fallback) throws Exception {
+        var response = get("/document/download?name=" + encode(name));
+        status(response, 200);
+        check(Arrays.equals(response.body(), bytes), "Original bytes for " + name);
+        check(header(response, "Content-Type").equals(type)
+                && header(response, "X-Content-Type-Options").equals("nosniff"), "Download headers");
+        check(header(response, "Content-Disposition").equals("attachment; filename=\"" + fallback
+                + "\"; filename*=UTF-8''" + encode(name)), "Attachment identity");
+    }
+
+    private static String header(HttpResponse<byte[]> response, String name) {
+        return response.headers().firstValue(name).orElse("");
     }
 
     private static void overlappingRequests(SearchServer.RunningServer server) throws Exception {

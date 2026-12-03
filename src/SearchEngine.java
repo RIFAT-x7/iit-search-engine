@@ -95,7 +95,7 @@ public class SearchEngine {
             ensureOpen();
             List<String> tokens = processor.tokenize(text);
             if (tokens.size() > remainingPositions) {
-                throw new IOException("Managed collection exceeds the tokenizer position limit.");
+                throw new DocumentStore.CollectionLimitException("Managed collection exceeds the tokenizer position limit.");
             }
             Document document = new Document(documents.size() + 1, filename);
             documents.add(document);

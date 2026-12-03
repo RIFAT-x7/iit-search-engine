@@ -17,9 +17,10 @@ them to public or supervisor-authorized IIT documents.
 The current browser and HTTP JSON API support ranked keyword search with optional
 optimized Top-K selection, exact phrase retrieval, and explicit Boolean AND/OR
 retrieval, original-byte viewing/downloading, snippets and safe highlighting.
-Startup selects one of three fictional demo collections or an opt-in managed
-collection. Managed mode adds authenticated HTTP administration and a browser
-Document Manager for live add, replace and delete operations. Each update rebuilds
+Startup selects one of three fictional demo collections or one of two opt-in
+managed collections. Both managed modes offer authenticated HTTP administration.
+TXT-only managed mode also exposes the browser Document Manager for live add,
+replace and delete operations. Each update rebuilds
 the full collection and atomically publishes one index snapshot; this is not
 posting-level incremental indexing. A separate CLI retains its keyword menu.
 The browser uses plain HTML, JavaScript and CSS for query composition and
@@ -262,7 +263,8 @@ returns numeric values without that formatting. Browser results display no score
 | `SearchServer` | Immediate `.txt` files in `data/` | 6 original fictional documents |
 | `SearchServer --phrase-demo` | `data/phrase_samples/` | 9 separate fictional IIT-themed samples |
 | `SearchServer --showcase` | `data/showcase/` | 25 optional original fictional academic notes |
-| `SearchServer --managed` | `data/managed/` | Persistent managed collection; initially empty if absent |
+| `SearchServer --managed` | `data/managed/` | Persistent TXT-only collection with browser access |
+| `SearchServer --managed-mixed` | `data/managed-mixed/` | Independent TXT, PDF and DOCX collection with API access |
 
 The loader is not recursive, so the nested samples never silently join the
 default corpus. The [sample README](data/phrase_samples/README.md) describes the
@@ -811,7 +813,7 @@ ignored `data/managed/` and are reindexed on restart. This mode never mutates de
 
 Application code can opt in to TXT, PDF and DOCX by opening a separate collection
 with `DocumentStore.openMixed(Path)` or `openMixed(Path, int maxDocumentBytes)`.
-The existing constructors, managed HTTP mode and standalone folder loader still
+The existing constructors, `--managed` HTTP mode and standalone folder loader still
 admit TXT only. Legacy DOC is disabled in both managed policies and the store
 does not start its worker.
 
@@ -834,9 +836,34 @@ store limit is configured. Only mixed collections are capped at 100 documents,
 33,554,432 original bytes, 2,000,000 canonical UTF-16 units and 500,000 tokenizer
 positions including stop words.
 
-Phase 6D.2 covers format-aware HTTP uploads, binary downloads and canonical
-text responses. Phase 6E covers browser integration. Phase 6F covers acceptance
-and release verification, including broader compatibility and security review.
+### Mixed-format HTTP mode
+
+With the same `IIT_SEARCH_ADMIN_TOKEN` setup, launch
+`& $java -cp $appClasspath SearchServer --managed-mixed`. The server binds to
+`127.0.0.1:8080` and uses the independent, ignored `data/managed-mixed/`
+collection. This opt-in mode serves health, search, document reads and
+authenticated administration. The browser routes return 404 in this mode.
+Browser integration remains Phase 6E work.
+
+Use an exact filename and a raw request body for POST and PUT. Supported
+extensions are case-insensitive. TXT accepts `text/plain` with an optional
+UTF-8 charset. PDF requires `application/pdf`, and DOCX requires
+`application/vnd.openxmlformats-officedocument.wordprocessingml.document`.
+Binary media types accept no parameters. Content-Encoding may be absent or
+`identity`. Replacement retains the filename and format. Legacy DOC remains disabled.
+
+In every mode, `GET /document/text?name=...` returns canonical UTF-8 text with
+`nosniff` and `Cache-Control: no-store`. The download route returns the exact
+original bytes as an attachment with the format's media type and a UTF-8
+filename. The view route returns original TXT bytes and sends JSON 415 for
+PDF and DOCX. Document reads use indexed content. Separate HTTP requests may
+observe different complete generations after a mutation.
+
+Mixed administration keeps the success schema below. Invalid or unsupported
+content returns 400. Request body, extraction and collection limits return 413.
+Unsupported media types or encodings return 415. Unavailable storage,
+preparation and rollback failures, and parser execution failures return 503.
+The existing authentication, conflict and missing-target statuses also apply.
 
 
 | Managed API (all require bearer authorization) | Success |
@@ -846,8 +873,8 @@ and release verification, including broader compatibility and security review.
 | `PUT /admin/documents?name=...` | 200, `status: replaced` and `filename` |
 | `DELETE /admin/documents?name=...` (no body) | 200, `status: deleted` and `filename` |
 
-Writes accept exactly one safely decoded `name`; POST/PUT send bounded raw
-`text/plain; charset=utf-8` bytes, not multipart or JSON. The API requires a
+Writes accept exactly one safely decoded `name`. POST and PUT send bounded raw
+bytes. In `--managed` that means `text/plain` UTF-8 only. The API requires a
 loopback peer, exact Host `127.0.0.1:8080`, and matching Origin when present.
 No-Origin command-line clients still need the bearer header. There is no CORS.
 Rejections use safe JSON: 400 invalid input, 401 authorization, 403 local-access/
@@ -1268,11 +1295,12 @@ state and viva examples. Older manuals retain the feature limits of their dates.
   no production LAN security, TLS, user accounts or per-document authorization.
   Public searches and original-byte reads remain unauthenticated. Use fictional
   or authorized public material; admin authentication does not make documents private.
-- One valid UTF-8 `.txt` file per operation; no NUL; inclusive 1 MiB limit in
-  managed mode. No PDF/DOCX extraction or OCR. Safe Unicode filenames do not
-  imply full Bangla search support. Two Windows symlink fixtures remain skipped.
-- ASCII-focused lowercase letter/digit tokenization is not full Bangla/Unicode
-  IR. No PDF extraction, OCR, metadata/date filters, fuzzy or semantic search.
+- Managed HTTP accepts one original per write with an inclusive 1 MiB limit.
+  TXT rejects NUL. PDF and DOCX extraction is confined to the existing supported
+  profiles in API-only mode. OCR is unavailable.
+- ASCII-focused lowercase letter/digit tokenization limits Bangla and other
+  Unicode search. Metadata/date filters, fuzzy matching and semantic search
+  remain outside the current scope.
 - Boolean grammar supports explicit AND/OR and single searchable operands only.
   No parser parentheses, NOT, multiword/phrase operands, wildcards or nested
   expression tree. UI OR groups are expanded strings, not parser parentheses.

@@ -9,14 +9,16 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SearchServer {
-    private static final String USAGE = "Usage: SearchServer [--phrase-demo | --showcase | --managed]";
+    private static final String USAGE = "Usage: SearchServer [--phrase-demo | --showcase | --managed | --managed-mixed]";
 
     public static void main(String[] args) {
         try { start(args); }
@@ -39,10 +41,13 @@ public class SearchServer {
             collection = "data/showcase";
         } else if (args.length == 1 && "--managed".equals(args[0])) {
             collection = "data/managed";
+        } else if (args.length == 1 && "--managed-mixed".equals(args[0])) {
+            collection = "data/managed-mixed";
         } else {
             throw new IllegalArgumentException(USAGE);
         }
-        boolean managed = "data/managed".equals(collection);
+        boolean mixed = "data/managed-mixed".equals(collection);
+        boolean managed = mixed || "data/managed".equals(collection);
         String token = managed ? System.getenv("IIT_SEARCH_ADMIN_TOKEN") : null;
         if (managed) { AdminDocumentHandler.validateToken(token); }
         // JDK 25 HTTP-server limits: close rejected bodies without draining them,
@@ -57,7 +62,7 @@ public class SearchServer {
             // Run from the repository root so data and the fixed web files resolve correctly.
             SearchEngine engine;
             if (managed) {
-                store = new DocumentStore(Path.of(collection));
+                store = mixed ? DocumentStore.openMixed(Path.of(collection)) : new DocumentStore(Path.of(collection));
                 engine = store.getSearchEngine();
             } else {
                 engine = new SearchEngine();
@@ -65,16 +70,7 @@ public class SearchServer {
             }
             System.out.println("Collection: " + collection);
             System.out.println("Indexed " + engine.getDocumentCount() + " documents.");
-            String indexHtml = Files.readString(Path.of("web", "index.html"), StandardCharsets.UTF_8);
-            String appJs = Files.readString(Path.of("web", "app.js"), StandardCharsets.UTF_8);
-            String stylesCss = Files.readString(Path.of("web", "styles.css"), StandardCharsets.UTF_8);
-            String readerHtml = Files.readString(Path.of("web", "reader.html"), StandardCharsets.UTF_8);
-            String readerJs = Files.readString(Path.of("web", "reader.js"), StandardCharsets.UTF_8);
-            String highlightJs = Files.readString(Path.of("web", "highlight.js"), StandardCharsets.UTF_8);
-            // Demo modes neither load nor expose the dedicated management assets.
-            String adminHtml = managed ? Files.readString(Path.of("web", "admin.html"), StandardCharsets.UTF_8) : null;
-            String adminJs = managed ? Files.readString(Path.of("web", "admin.js"), StandardCharsets.UTF_8) : null;
-            String adminCss = managed ? Files.readString(Path.of("web", "admin.css"), StandardCharsets.UTF_8) : null;
+            Map<String, BrowserAsset> assets = mixed ? Map.of() : loadBrowserAssets(managed);
 
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 8080), 0);
             workers = new ThreadPoolExecutor(4, 4, 0, TimeUnit.MILLISECONDS,
@@ -83,54 +79,26 @@ public class SearchServer {
             server.createContext("/", exchange -> {
                 try {
                     String path = exchange.getRequestURI().getRawPath();
-                    boolean documentRoute = "/document/view".equals(path) || "/document/download".equals(path);
-                    boolean adminAsset = managed && ("/admin.html".equals(path) || "/admin.js".equals(path) || "/admin.css".equals(path));
-                    // Context matching uses prefixes, so check each endpoint path exactly.
-                    if (!"/".equals(path) && !"/app.js".equals(path) && !"/styles.css".equals(path)
-                            && !"/health".equals(path) && !"/search".equals(path) && !documentRoute
-                            && !"/reader.html".equals(path) && !"/reader.js".equals(path) && !"/highlight.js".equals(path) && !adminAsset) {
+                    boolean documentRoute = "/document/view".equals(path) || "/document/download".equals(path)
+                            || "/document/text".equals(path);
+                    BrowserAsset asset = assets.get(path);
+                    // Context matching uses prefixes, so accept only exact route paths.
+                    if (asset == null && !"/health".equals(path) && !"/search".equals(path) && !documentRoute) {
                         exchange.sendResponseHeaders(404, -1);
                     } else if (!"GET".equals(exchange.getRequestMethod())) {
                         exchange.getResponseHeaders().set("Allow", "GET");
                         exchange.sendResponseHeaders(405, -1);
-                    } else if (adminAsset) {
-                        exchange.getResponseHeaders().set("Cache-Control", "no-store");
-                        exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
-                        exchange.getResponseHeaders().set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
-                        if ("/admin.html".equals(path)) { sendResponse(exchange, 200, adminHtml, "text/html; charset=utf-8"); }
-                        else if ("/admin.js".equals(path)) { sendResponse(exchange, 200, adminJs, "text/javascript; charset=utf-8"); }
-                        else { sendResponse(exchange, 200, adminCss, "text/css; charset=utf-8"); }
-                    } else if ("/".equals(path)) {
-                        sendResponse(exchange, 200, indexHtml, "text/html; charset=utf-8");
-                    } else if ("/app.js".equals(path)) {
-                        sendResponse(exchange, 200, appJs, "text/javascript; charset=utf-8");
-                    } else if ("/styles.css".equals(path)) {
-                        sendResponse(exchange, 200, stylesCss, "text/css; charset=utf-8");
-                    } else if ("/reader.html".equals(path)) {
-                        sendResponse(exchange, 200, readerHtml, "text/html; charset=utf-8");
-                    } else if ("/reader.js".equals(path)) {
-                        sendResponse(exchange, 200, readerJs, "text/javascript; charset=utf-8");
-                    } else if ("/highlight.js".equals(path)) {
-                        sendResponse(exchange, 200, highlightJs, "text/javascript; charset=utf-8");
+                    } else if (asset != null) {
+                        if (path.startsWith("/admin.")) {
+                            exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                            exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+                            exchange.getResponseHeaders().set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+                        }
+                        sendResponse(exchange, 200, asset.content(), asset.mediaType());
                     } else if ("/health".equals(path)) {
                         sendText(exchange, 200, "OK");
                     } else if (documentRoute) {
-                        try {
-                            String name = parseDocumentName(exchange.getRequestURI().getRawQuery());
-                            byte[] bytes = engine.getIndexedDocumentBytes(name);
-                            if (bytes == null) {
-                                sendJson(exchange, 404, "{\"error\":\"Document not found.\"}");
-                            } else {
-                                exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
-                                if ("/document/download".equals(path)) {
-                                    // Only an exact allowlist hit reaches header construction.
-                                    exchange.getResponseHeaders().set("Content-Disposition", attachmentFilename(name));
-                                }
-                                sendBytes(exchange, bytes, "text/plain; charset=utf-8");
-                            }
-                        } catch (IllegalArgumentException invalidName) {
-                            sendJson(exchange, 400, "{\"error\":\"Bad request: Invalid document name.\"}");
-                        }
+                        sendDocument(exchange, engine, path);
                     } else {
                         try {
                             SearchRequest request = parseQuery(exchange.getRequestURI().getRawQuery());
@@ -171,6 +139,56 @@ public class SearchServer {
                 try { store.close(); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
             }
             throw failure;
+        }
+    }
+
+    private record BrowserAsset(String content, String mediaType) { }
+
+    private static Map<String, BrowserAsset> loadBrowserAssets(boolean managed) throws IOException {
+        Map<String, BrowserAsset> assets = new HashMap<>();
+        loadBrowserAsset(assets, "index.html", "/");
+        for (String file : List.of("app.js", "styles.css", "reader.html", "reader.js", "highlight.js")) {
+            loadBrowserAsset(assets, file, "/" + file);
+        }
+        if (managed) {
+            for (String file : List.of("admin.html", "admin.js", "admin.css")) {
+                loadBrowserAsset(assets, file, "/" + file);
+            }
+        }
+        return Map.copyOf(assets);
+    }
+
+    private static void loadBrowserAsset(Map<String, BrowserAsset> assets, String file, String path) throws IOException {
+        String mediaType = file.endsWith(".html") ? "text/html"
+                : file.endsWith(".css") ? "text/css" : "text/javascript";
+        assets.put(path, new BrowserAsset(Files.readString(Path.of("web", file), StandardCharsets.UTF_8),
+                mediaType + "; charset=utf-8"));
+    }
+
+    private static void sendDocument(HttpExchange exchange, SearchEngine engine, String path) throws IOException {
+        String name;
+        try { name = parseDocumentName(exchange.getRequestURI().getRawQuery()); }
+        catch (IllegalArgumentException invalidName) {
+            sendJson(exchange, 400, "{\"error\":\"Bad request: Invalid document name.\"}");
+            return;
+        }
+        IndexedContent content = engine.findIndexedContent(name);
+        if (content == null) {
+            sendJson(exchange, 404, "{\"error\":\"Document not found.\"}");
+            return;
+        }
+        exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+        if ("/document/text".equals(path)) {
+            exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            sendBytes(exchange, content.extractedText().getBytes(StandardCharsets.UTF_8),
+                    DocumentFormat.TXT.originalMediaType());
+        } else if ("/document/download".equals(path)) {
+            exchange.getResponseHeaders().set("Content-Disposition", attachmentFilename(content.document().getFilename()));
+            sendBytes(exchange, content.copyOriginalBytes(), content.format().originalMediaType());
+        } else if (content.format() == DocumentFormat.TXT) {
+            sendBytes(exchange, content.copyOriginalBytes(), content.format().originalMediaType());
+        } else {
+            sendJson(exchange, 415, "{\"error\":\"Use /document/text or /document/download for this format.\"}");
         }
     }
 

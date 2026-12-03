@@ -6,7 +6,7 @@ Add-Type -AssemblyName System.Net.Http
 $script:passed = 0
 $script:failed = 0
 $baseUrl = 'http://127.0.0.1:8080'
-$routes = @('/document/view', '/document/download')
+$routes = @('/document/view', '/document/download', '/document/text')
 $folder = if ($Collection -eq 'default') { 'data' } else { 'data/phrase_samples' }
 $otherFolder = if ($Collection -eq 'default') { 'data/phrase_samples' } else { 'data' }
 
@@ -32,6 +32,7 @@ function Send-Request([string] $Path, [string] $Method = 'GET') {
             Body = [Text.Encoding]::UTF8.GetString($bytes)
             Nosniff = if ($response.Headers.Contains('X-Content-Type-Options')) { $response.Headers.GetValues('X-Content-Type-Options') -join ', ' } else { '' }
             Disposition = if ($response.Content.Headers.Contains('Content-Disposition')) { $response.Content.Headers.GetValues('Content-Disposition') -join ', ' } else { '' }
+            CacheControl = [string] $response.Headers.CacheControl
             Allow = $response.Content.Headers.Allow -join ', '
         }
     } finally {
@@ -94,7 +95,10 @@ try {
                     $expectedHeader = 'attachment; filename="' + $file.Name + '"; filename*=UTF-8' + "''" + $name
                     Assert-Check ($r.Disposition -ceq $expectedHeader) "Unexpected attachment header: $($r.Disposition)"
                 } else {
-                    Assert-Check ($r.Disposition -eq '') 'View must not force attachment'
+                    Assert-Check ($r.Disposition -eq '') 'Inline reads must not force attachment'
+                }
+                if ($route -eq '/document/text') {
+                    Assert-Check ($r.CacheControl -ceq 'no-store') 'Canonical text must use no-store'
                 }
             }
         }
@@ -141,7 +145,7 @@ try {
         }
     }
     Test-Case 'Unknown and suffixed routes retain 404 path precedence' {
-        foreach ($path in @('/document', '/document/view/', '/document/download/extra', '/document/unknown')) {
+        foreach ($path in @('/document', '/document/view/', '/document/download/extra', '/document/text/', '/document/unknown')) {
             foreach ($method in @('GET', 'POST')) {
                 $r = Send-Request $path $method
                 Assert-Check ($r.Status -eq 404) 'Unknown path must be 404'
