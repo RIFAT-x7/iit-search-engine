@@ -61,17 +61,26 @@ assistance and should be read alongside the source code.
     recovery, authenticated HTTP administration, raw-file browser workflows,
     uncertain responses and viva questions.
 
+17. [Phase 6: Multi-format ingestion and final evaluation](05-phase6-multiformat-ingestion.md) —
+    Original bytes and canonical text, PDFBox and POI, mixed storage,
+    retrieval algorithms, HTTP/browser traces, complexity and 35 viva questions.
+
+**Current Phase 6F record:** 975 fresh offline application passes, zero failures
+and three Windows symlink skips. The student separately reports 17 successful
+headed Edge checks. The [final runbook](../docs/PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md)
+records the evidence and proposed demonstration.
+
 **Historical Phase 5B record, November 23:** integrated at
 `0532b2b951286c724cce6ecbaf602da2d5370510`. Previously executed full regression:
 790 passes, zero failures, two Windows symlink skips. Later unchanged-code
 integration verification repeated 613 focused checks with no failures/skips;
 these reruns are not added to 790. Prior real headless Edge acceptance is separate
 from Node DOM/fetch models; headed Edge/native file-picker acceptance is pending.
-Use the [current runbook](../docs/PHASE_5B_DEMO_RUNBOOK_2026-11.md) for startup,
+The [Phase 5 runbook](../docs/PHASE_5B_DEMO_RUNBOOK_2026-11.md) retains startup,
 demonstration and the unchecked manual acceptance list. This documentation update
 does not claim a new full regression or manual browser run.
 
-**Current Phase 5 closure, November 24:** implementation complete; consolidated
+**Historical Phase 5 closure, November 24:** implementation complete; consolidated
 documentation integrated at `52c6778340621d9521fb2485144ba10b3e012a73`; final
 closure documentation in Stage 1 review. The later automated session recorded
 another **790 passed, 0 failed, 2 skipped** full run and headless persistence
@@ -81,7 +90,7 @@ across restart remains unperformed; the student accepts automated evidence and
 waives that optional repetition. The identified manual server was stopped normally,
 port 8080 is free, and its collection/evidence are preserved. See the
 [central closure record](../README.md#phase-5-final-closure) and
-[current manual acceptance table](../docs/PHASE_5B_DEMO_RUNBOOK_2026-11.md#5-headed-edge-acceptance-record).
+[Phase 5 manual acceptance table](../docs/PHASE_5B_DEMO_RUNBOOK_2026-11.md#5-headed-edge-acceptance-record).
 No application tests or browser checks were rerun for this documentation-only closure;
 the sixteen manuals and historical records are retained without adding another manual.
 
@@ -121,8 +130,9 @@ and responsive layout. Indexing, TF-IDF-style scoring, and ranking stay in Java.
 Continue with positional and phrase retrieval, Boolean evaluation, then the
 Top-K core and HTTP/browser manuals. Manual #15 connects these algorithms to the
 midterm usability features. Manual #16 continues with the implemented live
-document lifecycle and its consistency/security limits. The earlier fifteen
-manuals are preserved without rewriting their historical milestone descriptions.
+document lifecycle and its consistency and security limits. Manual #17 applies
+that lifecycle to TXT, PDF and DOCX and connects it to final viva preparation.
+Earlier manuals keep their historical milestone descriptions.
 
 The manuals include implementation explanations, worked examples, verification
 records and limitations, viva questions, and self-practice exercises. Read each

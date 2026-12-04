@@ -8,7 +8,17 @@ The original November planning checkpoint was `bfb28f676a73443a9cc383cb9ccad52b4
 Phase 3.4B was integrated earlier at `39f835359860866b504a487eef929a273c41c614`.
 Listing a future feature here does not establish approval or implementation.
 
-## Current checkpoint: Phase 5 final closure, November 24, 2026
+## Current checkpoint: Phase 6F final acceptance
+
+Phase 6E is integrated at `f5d1d71f4964f171bbff0060b6a9772508edf422`.
+The complete offline application regression recorded 975 passes, zero failures
+and three Windows symlink skips. The student separately confirmed all 17
+headed Edge checks, including native uploads, byte-exact downloads and restart
+persistence. See the [final runbook](docs/PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md).
+
+<a id="current-checkpoint-phase-5-final-closure-november-24-2026"></a>
+
+## Historical checkpoint: Phase 5 final closure, November 24, 2026
 
 Phase 5 implementation is complete. Clean local `main` and fetched `origin/main`
 were independently verified at `52c6778340621d9521fb2485144ba10b3e012a73` before
@@ -20,7 +30,7 @@ repetition and safe server shutdown are recorded in the
 acceptance session recorded the same fresh full-run totals. No application tests
 were rerun for this documentation-only Stage 1, and publication is not yet authorized.
 
-The student proposes **Phase 6 — Multi-format Document Ingestion**, limited at
+At that checkpoint the student proposed **Phase 6 — Multi-format Document Ingestion**, limited at
 this stage to continued TXT support, text-based PDF extraction and DOCX extraction.
 Architecture, extraction libraries, dependencies, build-system choices, classes
 and APIs await a separate planning session. This direction does not establish
@@ -104,8 +114,8 @@ historical record; this checkpoint updates the current priorities.
 ## Current implementation
 
 Phases 1 and 2 established the midterm baseline. Phases 3.1-3.4, the Phase 3.5
-usability work and Phases 5A/5B are complete and integrated. Phase 5 changes the
-document lifecycle while retaining the retrieval algorithms. Current capabilities include:
+usability work, Phases 5A/5B and Phase 6E are integrated. Phase 6 connects
+mixed-format ingestion to the existing retrieval algorithms. Current capabilities include:
 
 - A custom Java IR core with in-memory frequency postings and complete zero-based
   positional postings. Positions include stop words, gaps and repeated occurrences;
@@ -151,6 +161,10 @@ document lifecycle while retaining the retrieval algorithms. Current capabilitie
   serialized full rebuilds run. Valid disk documents are reindexed on restart;
   this is persistent document storage, not a saved on-disk index or posting-level
   incremental updates. Failed rebuilds retain the prior published generation.
+- Opt-in `--managed-mixed` opens an independent persistent collection for UTF-8
+  TXT, supported machine-readable PDF and supported DOCX. PDFBox 3.0.8 and POI
+  OOXML 6.0.0 extract canonical text. The same Java IR core indexes it and
+  each exact original stays available for download.
 - A localhost Document Manager and bearer-authenticated administration API add,
   replace and delete managed documents without restarting. Validation, staged
   atomic moves, rollback/recovery and uncertain-response handling are implemented.
@@ -165,7 +179,7 @@ document lifecycle while retaining the retrieval algorithms. Current capabilitie
   never resolve arbitrary filesystem paths. Source changes do not alter snapshots
   until a deliberate successful rebuild/restart. This is not per-user authorization.
 - Shared safe source-offset highlights and contextual previews; a complete reader
-  preserves text/whitespace and links to unchanged raw text/download endpoints.
+  preserves canonical whitespace and links to TXT raw text and original downloads.
   Failed previews do not remove results; query/group edits invalidate stale work.
 - Historical November 9 Phase 3.5D regression: **100 Java passed, 1 Windows symlink
   fixture skipped; 320 HTTP passed; 94 browser-model and 33 highlighting/reader
@@ -183,7 +197,7 @@ document lifecycle while retaining the retrieval algorithms. Current capabilitie
   coverage is inferred. Automated models are not a real-browser suite.
 - A localhost-only server configuration at `127.0.0.1:8080`. Cross-computer
   access and IIT network deployment are not implemented.
-- Sixteen learning manuals, listed in the [learning journal](learnings/README.md),
+- Seventeen learning manuals, listed in the [learning journal](learnings/README.md),
   covering foundations through [optimized Top-K core retrieval](learnings/03-06-optimized-top-k.md)
   and [Top-K HTTP/browser integration](learnings/03-07-top-k-http-browser.md).
   Earlier manuals retain their historical milestone context. One new
@@ -192,18 +206,18 @@ document lifecycle while retaining the retrieval algorithms. Current capabilitie
   and integrated at `cdc3b50`. Their dated records are preserved. Presentation,
   timed rehearsal and viva preparation are separate from documentation acceptance.
   [Manual #16](learnings/04-phase5-live-document-management.md) explains the
-  implemented Phase 5 lifecycle; no additional manual is created for closure.
+  implemented Phase 5 lifecycle. [Manual #17](learnings/05-phase6-multiformat-ingestion.md)
+  explains the complete Phase 6 pipeline.
 
 Browser results show filename links, downloads and authentic previews without
 numerical scores. Keyword JSON retains its original numeric scores and schema.
 Fixed reader assets do not add a general file-serving route. Administrator bearer
 authentication and persistent managed files are implemented. User accounts,
-per-document authorization, PDF/DOCX extraction, OCR, partial/fuzzy/semantic retrieval,
+per-document authorization, OCR, partial/fuzzy/semantic retrieval,
 persisted index structures, metadata/date filtering and general Bangla/Unicode IR
 are not implemented. Boolean parentheses, NOT,
 phrase operands and wildcards remain unsupported. UTF-8 transport alone does
-not establish multilingual search. The two skipped symlink fixtures limit security
-evidence; no production filesystem-security claim is made.
+not establish multilingual search. Windows symlink-privilege skips limit the filesystem acceptance coverage.
 
 ## Proposed IIT deployment
 
@@ -250,25 +264,14 @@ and per-user document authorization remain unimplemented.
 
 ## PDF extraction, OCR, and Bengali support
 
-These remain future capabilities. Text-based PDF and DOCX extraction are the
-student's proposed Phase 6 direction, with continued TXT support. No architecture,
-tool/library selection or implementation is part of Phase 5 closure. Older proposals
-for OCR and Bangla/Unicode processing remain unconfirmed and separately scoped.
+Mixed mode extracts canonical text from supported machine-readable PDF and
+DOCX documents. The result can differ from the original layout and reading
+order. Legacy DOC is a restricted isolated experiment outside normal admission.
 
-- **Text-based PDF extraction is planned:** extract an existing text layer from
-  authorized PDFs, then preprocess and index that text. This is not OCR.
-- **OCR is a separate possible capability:** scanned PDFs and images may contain
-  only pictures of text and may require optical character recognition to produce
-  searchable text. Whether OCR belongs in SPL-1, which tools to use, and how to
-  check its accuracy are questions for the supervisor.
-- **Bengali text indexing is undecided:** it would require an agreed approach to
-  tokenization and retrieval beyond the current ASCII word processing.
-- **Bengali OCR is also undecided:** recognizing Bengali from images is a
-  separate decision from indexing Bengali text already available digitally.
-
-Bengali support is not a confirmed requirement. Approval to ingest documents
-would not automatically include OCR or Bengali support. Future ingestion must
-use public or explicitly authorized documents.
+OCR, Unicode-aware indexing and Bengali retrieval remain deferred. Scanned
+images would need OCR. Bengali text already present in a document would need
+separate tokenization and retrieval rules. Institutional use requires separate
+authorization, privacy controls and deployment evaluation.
 
 ## Roadmap
 
@@ -303,7 +306,9 @@ not blanket supervisor approvals.
 | 5B.1 | Completed and integrated (`ff8413e`) | Persistent managed TXT files, validation, live synchronization and rollback/recovery. |
 | 5B.2A | Completed and integrated (`862e9e5`) | Authenticated local HTTP document administration. |
 | 5B.2B | Completed and integrated (`0532b2b`) | Browser Document Manager; consolidated documentation integrated at `52c6778`; final closure documentation in Stage 1 review. |
-| 6 — Multi-format Document Ingestion | Student-proposed next milestone; planning separate | Continued TXT support, text-based PDF extraction and DOCX extraction; no tool or architecture decisions made. |
+| 6A–6C | Completed bounded extraction foundation | Immutable content, pinned PDFBox and POI, TXT/PDF/DOCX extraction and a separate experimental DOC adapter. |
+| 6D–6E | Completed and integrated | Persistent mixed collections, HTTP administration, canonical previews and readers, original downloads and Midnight Scholar integration. |
+| 6F Stage 1 | Acceptance and documentation | Offline application regression, student-operated Edge acceptance, learning manual and supervisor demonstration runbook. |
 | Future multilingual/OCR scope (formerly proposed Phase 6) | Unconfirmed; not implemented | Bangla/Unicode-aware processing and multilingual retrieval; images/OCR require separate scope and evaluation. |
 | Future permissions/indexing/deployment scope (formerly proposed Phase 7) | Unconfirmed; not implemented | Per-document permissions, persisted-index and indexing optimization proposals, performance/evaluation and approved IIT deployment; Phase 5 already implements persistent documents and full runtime rebuilds. |
 | Future algorithms | Deferred; not implemented | Partial/fuzzy, semantic or other additions only when explicitly justified and agreed after midterm. |
@@ -317,8 +322,7 @@ Reported functional Edge acceptance is recorded above. Broader keyboard-only,
 zoom/reflow, screen-reader and device-matrix checks remain unverified; they are
 not a claim that the student must repeat already accepted functional scenarios.
 Part 1 documentation and the reviewed optional showcase are integrated into main.
-The midterm application freeze was a historical preparation boundary; Phase 5
-has since been implemented. Final preparation acceptance is not inferred from
+Phases 5 and 6 were implemented after the historical midterm application freeze. Final preparation acceptance is not inferred from
 either documentation or automated test success.
 
 ## Questions for the supervisor: November 1, 2026

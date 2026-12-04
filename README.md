@@ -26,15 +26,13 @@ The browser uses plain HTML, JavaScript and CSS for query composition and
 presentation; Java owns indexing, authoritative HTTP query validation, retrieval
 and keyword ranking.
 
-**Current checkpoint:** Phase 5 implementation complete; consolidated documentation
-integrated at `52c6778340621d9521fb2485144ba10b3e012a73` (application `0532b2b`).
-Final closure documentation is in Stage 1 review. Previously executed full regression:
-**790 passed, 0 failed, 2 skipped** Windows symlink fixtures. Later unchanged-code
-integration verification passed **613 focused checks**; a later automated acceptance
-session also recorded a fresh **790/0/2** full run. No application tests were rerun
-for this documentation-only closure. See the [final closure record](#phase-5-final-closure),
-[Phase 5 learning guide](learnings/04-phase5-live-document-management.md) and
-[current demonstration runbook](docs/PHASE_5B_DEMO_RUNBOOK_2026-11.md).
+**Current checkpoint:** Phase 6E is integrated at
+`f5d1d71f4964f171bbff0060b6a9772508edf422`. Phase 6F recorded **975 passes,
+zero failures and three Windows symlink skips** in the complete offline
+regression. The student separately confirmed **17 headed Edge checks**.
+Mixed mode indexes UTF-8 TXT, supported machine-readable PDF and supported
+DOCX. See the [final acceptance and demonstration runbook](docs/PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md)
+and the [Phase 6 learning manual](learnings/05-phase6-multiformat-ingestion.md).
 
 <a id="midterm-demonstration"></a>
 
@@ -507,42 +505,46 @@ Completed milestones:
 | Phase 5B.2A | Authenticated local HTTP document administration; `862e9e5f30a41828a48d543275d2cbc826ea6de4` |
 | Phase 5B.2B | Browser Document Manager; `0532b2b951286c724cce6ecbaf602da2d5370510` |
 | Phase 5 consolidated documentation | Implementation guide, runbook and status synchronization; `52c6778340621d9521fb2485144ba10b3e012a73` |
+| Phase 6A–6C | Immutable content, Maven setup, bounded PDF/DOCX extraction and a separate experimental legacy DOC adapter |
+| Phase 6D–6E | Mixed collections, HTTP integration and format-aware Midnight Scholar; `f5d1d71` |
+| Phase 6F Stage 1 | Final acceptance, learning manual and supervisor demonstration runbook |
 
 The Phase 2 integration used `git merge --ff-only feat/browser-client`; later
 reviewed feature branches were also integrated with fast-forward-only merges
 and normal pushes. Phase 3.3B advanced main to `2a228fc`; Phase 3.4A to `498de05`
 and Phase 3.4B to `39f8353`, each without a merge commit.
 The [planning document](PLANNED_FEATURES.md) preserves earlier supervisor questions
-and proposed phase numbering; this README records the implemented Phase 5 scope.
-
-Phase 5 implementation is complete; see the [closure evidence](#phase-5-final-closure).
-The student's proposed next milestone is **Phase 6 — Multi-format Document Ingestion**:
-continued TXT support, text-based PDF extraction and DOCX extraction. Architecture,
-libraries, build-system decisions and implementation await a separate planning session.
-Posting-level incremental indexing, Bangla/Unicode processing, OCR, metadata
-filtering, permissions, watchers, evaluation and deployment remain future,
-unconfirmed scope. Fuzzy/semantic algorithms are also deferred.
-Managed ingestion does not authorize access to confidential institutional files.
+and proposed phase numbering. The [original Phase 6 plan](docs/PHASE_6_MULTIFORMAT_INGESTION_PLAN.md)
+preserves the pre-implementation decisions. Posting-level incremental indexing,
+Bangla/Unicode retrieval, OCR, metadata filtering, user-level permissions,
+watchers, broader evaluation and deployment remain unconfirmed scope. Fuzzy
+and semantic retrieval are deferred.
 
 ## Technology and academic scope
 
-- Java; verified with Eclipse Temurin **JDK 25.0.3**.
+- Eclipse Temurin **25.0.5.1+2 LTS** for the Phase 6F acceptance environment.
 - Built-in Java `HttpServer` from `jdk.httpserver`.
 - Plain browser HTML, CSS, and JavaScript; no frontend framework, bundler, npm,
   external font download, or CDN is required.
 - IntelliJ IDEA, Git, and GitHub.
 
-Core IR algorithms and data structures are implemented manually to make their
-behavior explainable and evaluable for SPL-1. The pinned Maven build uses
-Apache PDFBox for the isolated PDF extractor and resolves Apache POI for future
-DOCX and XLSX work. The running application still loads TXT only. Regression
-tests are standalone Java mains, PowerShell scripts, and Node.js tests.
+The project implements tokenization, frequency and positional indexing,
+TF-IDF, phrase and Boolean retrieval, and the bounded Top-K heap in Java.
+[Maven](pom.xml) pins Apache PDFBox **3.0.8** and Apache POI OOXML **6.0.0**
+for PDF and DOCX parsing. The application runtime has 17 verified JARs.
+The separate [legacy DOC worker](legacy-doc-worker/README.md) uses POI
+Scratchpad **6.0.0** in a child JVM. Ordinary collection admission excludes DOC.
+Regression tests use standalone Java mains, PowerShell and Node.js models.
 
 ## Repository structure
 
 ```text
 src/
   Document.java          Document ID and filename
+  DocumentFormat.java    Format identities and original media types
+  IndexedContent.java    Original bytes and canonical text in a generation
+  PdfTextExtractor.java  Bounded PDFBox text extraction
+  DocxTextExtractor.java Bounded POI package and body-text extraction
   TextProcessor.java     Token normalization and stop-word filtering
   InvertedIndex.java     Frequency and complete positional postings
   SearchEngine.java      Loading, indexing, retrieval, and ranking
@@ -557,34 +559,40 @@ tests/
   PhraseSearchTests.java Eighteen core phrase tests
   BooleanSearchTests.java Twenty-two core Boolean tests
   TopKSearchTests.java   Twenty-six optimized Top-K tests; optional synthetic benchmark
-  IndexedDocumentTests.java  Fourteen passes plus conditional symlink fixture
+  IndexedDocumentTests.java  Indexed bytes and canonical access tests
   RuntimeRebuildTests.java  19 snapshot/rebuild checks
-  ManagedDocumentTests.java  40 storage checks plus conditional symlink fixture
-  AdminHttpTests.java    38 administrative HTTP checks (use its isolated runner)
-  RunAdminHttpTests.ps1  Owned fixtures, HTTP suite and 4 startup configuration checks
+  ManagedDocumentTests.java  TXT managed storage and rollback tests
+  AdminHttpTests.java  Administrative HTTP tests (isolated runner)
+  MixedManagedDocumentTests.java  Mixed storage, rollback and resource limits
+  PdfTextExtractorTests.java  PDF extraction and fixtures
+  DocxTextExtractorTests.java  DOCX extraction and fixtures
+  RunFullRegression.ps1  Maven build and complete application regression
+  RunAdminHttpTests.ps1  Owned fixtures, HTTP suite and four startup configuration checks
   HttpSmokeTests.ps1     Sixteen original default-corpus HTTP checks
   PhraseHttpTests.ps1    Thirteen default / twenty-two demo HTTP checks
   BooleanHttpTests.ps1   Twenty-two checks per collection
   TopKHttpTests.ps1      Thirty-two checks per collection
   RunHttpIntegrationTests.ps1  Owned-server test runner for all three fixed collections
-  DocumentHttpTests.ps1  55 default / 61 demo indexed-document checks
-  ReaderHttpTests.ps1    21 default / 24 demo reader compatibility checks
+  DocumentHttpTests.ps1  Indexed-document HTTP checks
+  ReaderHttpTests.ps1  Reader compatibility checks
   ShowcaseCorpusTests.java  18 dedicated corpus checks
   ShowcaseHttpTests.ps1  2 default / 2 demo / 66 showcase checks
-  BrowserClientTests.js  107 DOM/fetch client model checks
-  HighlightPresentationTests.js  35 matcher/reader checks
-  AdminBrowserTests.js   39 Document Manager DOM/fetch model checks
+  BrowserClientTests.js  Search DOM/fetch model checks
+  HighlightPresentationTests.js  Matcher and reader model checks
+  AdminBrowserTests.js  Document Manager DOM/fetch model checks
 data/                    Six fictional demonstration text documents
   phrase_samples/       Nine separate fictional samples and collection README
   showcase/             Optional 25 fictional notes, provenance and measured examples
-  managed/              Created at runtime; ignored documents and private .iit-store files
+  managed/              Ignored TXT collection and private .iit-store files
+  managed-mixed/        Independent ignored TXT, PDF and DOCX collection
 web/
   index.html            Semantic search form and result containers
   app.js                GET API requests and safe DOM result rendering
   styles.css            Responsive layout and interaction styling
   highlight.js           Shared matching offsets, snippets and safe mark rendering
   reader.html            Fixed highlighted-document page
-  reader.js              Validated raw-text fetch and reader actions
+  reader.js             Canonical-text fetch, highlights and reader actions
+  document-ui.js        Shared format and collection-mode mapping
   admin.html             Managed-only Document Manager page
   admin.js               In-memory authentication and raw-file lifecycle requests
   admin.css              Manager-specific responsive styling
@@ -593,7 +601,8 @@ docs/
   MIDTERM_SUPERVISOR_PLAN_2026-11.md  Reported feedback, implementation/evidence status
   MIDTERM_DEMO_RUNBOOK_2026-11.md    Windows startup, verified queries and safe cleanup
   FINAL_REPOSITORY_AUDIT_2026-11.md  Final audit findings and separate regression counts
-  PHASE_5B_DEMO_RUNBOOK_2026-11.md  Current startup, lifecycle demo and manual checklist
+  PHASE_5B_DEMO_RUNBOOK_2026-11.md  Historical Phase 5 lifecycle and acceptance
+  PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md  Current demonstration and evidence
 learnings/               Learning journal and viva preparation
   README.md             Learning index and reading sequence
   01-phase1-foundations.md
@@ -612,6 +621,7 @@ learnings/               Learning journal and viva preparation
   03-07-top-k-http-browser.md
   03-08-phase-35-midterm-features.md
   04-phase5-live-document-management.md
+  05-phase6-multiformat-ingestion.md
 out/                     Ignored generated classes and local verification output
 iit-search-engine-prototype-v0.1.zip   Archived prototype
 PLANNED_FEATURES.md       Future work and supervisor questions
@@ -620,8 +630,7 @@ README.md
 
 The proposal, slides, and prototype archive preserve earlier project stages.
 Their proposed algorithms and schedules are not a record of current features.
-The fourteen published learning manuals keep their historical checkpoints and
-test evidence. Manual #15 was integrated in Part 1; its dated checkpoint remains historical.
+The learning manuals retain the implementation and evidence of their milestones.
 
 ## Build, run, and test
 
@@ -635,7 +644,7 @@ powershell.exe -NoProfile -File .\tests\RunFullRegression.ps1 -Offline
 ```
 
 The first run needs access to Maven Central. The [Phase 6C.0 Apache POI guide](docs/PHASE_6C0_APACHE_POI_DEPENDENCY_GUIDE.md)
-records the dependency graph, integrity checks, and current build commands.
+records the dependency graph and integrity checks at that milestone.
 The [Phase 6B.0 guide](docs/PHASE_6B0_BUILD_AND_DEPENDENCY_GUIDE.md) records
 the Wrapper and PDFBox foundation and the manual IntelliJ import steps.
 
@@ -645,16 +654,15 @@ After a successful Maven build, set up these variables from the repository
 root in the PowerShell console you will use to launch the application or tests.
 
 ```powershell
-$projectJdk = 'C:\Program Files\Eclipse Adoptium\jdk-25.0.3.9-hotspot'
+$projectJdk = 'C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'
 $java = Join-Path $projectJdk 'bin\java.exe'
 $dependencies = (Get-Content -Raw -LiteralPath 'target\runtime-classpath.txt').Trim()
 $appClasspath = "$((Resolve-Path -LiteralPath 'target\classes').Path);$dependencies"
 $testClasspath = "$((Resolve-Path -LiteralPath 'target\test-classes').Path);$appClasspath"
 ```
 
-Phase 6B.0 verified dependency-free direct `javac` compilation on that earlier
-source. Current all-source compilation requires PDFBox because Phase 6B.1 added
-PDFBox imports. Use the Maven build for this checkout.
+Use Maven to compile current sources with PDFBox and Apache POI. For an
+isolated Windows demonstration, use the [final runbook](docs/PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md).
 
 ### CLI
 
@@ -791,7 +799,12 @@ $env:IIT_SEARCH_ADMIN_TOKEN = [BitConverter]::ToString($adminTokenBytes).Replace
 # Optional on a trusted local desktop: copy for pasting into the password field.
 Set-Clipboard -Value $env:IIT_SEARCH_ADMIN_TOKEN
 try { & $java -cp $appClasspath SearchServer --managed }
-finally { Remove-Item Env:\IIT_SEARCH_ADMIN_TOKEN -ErrorAction SilentlyContinue }
+finally {
+    if ((Get-Clipboard -Raw -ErrorAction SilentlyContinue) -ceq $env:IIT_SEARCH_ADMIN_TOKEN) {
+        Set-Clipboard -Value 'IIT Search Engine'
+    }
+    Remove-Item Env:\IIT_SEARCH_ADMIN_TOKEN -ErrorAction SilentlyContinue
+}
 ```
 
 Treat the clipboard as sensitive; clear it after pasting and avoid clipboard
@@ -968,6 +981,31 @@ invalid UTF-8 and other application-handled errors require JSON 400 responses.
 These are HTTP integration checks, not browser interaction or accessibility tests.
 
 ## Testing and verification record
+
+### Phase 6F final acceptance
+
+| Evidence | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| Fresh complete offline application regression on `f5d1d71` | 975 | 0 | 3 |
+| Retained Phase 6E real headless Edge smoke | 7 | 0 | 0 |
+| Historical Phase 6C.3 isolated legacy DOC adapter | 24 | 0 | 0 |
+| Student-operated Phase 6F headed Edge acceptance | 17 | 0 | 0 |
+
+The offline runner exited 0 in 62.73 seconds. The total includes 971 suite
+passes and four managed-startup checks. Windows symlink creation privileges
+were unavailable for `IndexedDocumentTests`, `ManagedDocumentTests` and
+`MixedManagedDocumentTests`. The run emitted a Log4j missing-provider
+diagnostic and completed successfully. The environment used Temurin
+25.0.5.1+2 LTS, Maven Wrapper 3.3.4, Maven 3.10.2, Windows PowerShell
+5.1.26100.9818 and Node.js 24.13.0. All 17 runtime JAR sizes and SHA-256
+hashes matched the approved inventory.
+
+The student reports native uploads, original download hash checks, replacement,
+deletion, format rejection, locking, restart persistence and safe shutdown.
+The retained downloads and collection bytes corroborate the final state.
+See the [17-check record](docs/PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md#student-operated-acceptance)
+for evidence attribution and scope.
+
 
 ### Phase 5B checkpoint: recorded execution, not a documentation-task rerun
 
@@ -1269,7 +1307,7 @@ browser/viewport combinations beyond the reported cases remain unverified.
 
 ## Learning documentation
 
-The [learning journal](learnings/README.md) retains fourteen published manuals in
+The [learning journal](learnings/README.md) lists seventeen manuals in
 recommended reading order: [IR foundations](learnings/01-phase1-foundations.md),
 [HTTP health](learnings/02-01-http-health-endpoint.md),
 [HTTP search integration](learnings/02-02-http-search-api.md),
@@ -1294,7 +1332,9 @@ The [showcase learning note](data/showcase/README.md#learning-note-collection-se
 explains collection selection and the later adaptive Premium UI without rewriting older manuals.
 Continue with [Phase 5 live document management](learnings/04-phase5-live-document-management.md),
 Manual #16, for snapshots, storage recovery, authenticated HTTP, async browser
-state and viva examples. Older manuals retain the feature limits of their dates.
+state and viva examples. [Manual #17](learnings/05-phase6-multiformat-ingestion.md)
+connects mixed ingestion to the existing IR core through traces, complexity
+analysis and final viva preparation.
 
 ## Current limitations
 
@@ -1304,7 +1344,9 @@ state and viva examples. Older manuals retain the feature limits of their dates.
   or authorized public material; admin authentication does not make documents private.
 - Managed HTTP accepts one original per write with an inclusive 1 MiB limit.
   TXT rejects NUL. PDF and DOCX extraction is confined to the existing supported
-  profiles in mixed mode. OCR is unavailable.
+  profiles in mixed mode. Extracted text can differ from page layout and reading
+  order. OCR is unavailable. Parsing lacks comprehensive hostile-input isolation.
+  The restricted legacy DOC worker JVM is not an operating-system sandbox.
 - ASCII-focused lowercase letter/digit tokenization limits Bangla and other
   Unicode search. Metadata/date filters, fuzzy matching and semantic search
   remain outside the current scope.
@@ -1317,7 +1359,8 @@ state and viva examples. Older manuals retain the feature limits of their dates.
 - Persistent disk files and in-memory publication are not crash-atomic. An
   unacknowledged update may survive restart. Rollback failure needs explicit
   recovery; backups/staging are not automatically replayed. Keep the managed
-  root private to its store. Its lock coordinates cooperating stores, not arbitrary
+  root private to its store. Separate HTTP requests can observe different
+  complete generations. Its lock coordinates cooperating stores, not arbitrary
   external writers. No watcher or HTTP reload route exists; offline changes need
   deliberate backend reload or controlled restart.
 - HTTP workers/queue and request/response time limits are bounded; overload or
@@ -1336,12 +1379,7 @@ state and viva examples. Older manuals retain the feature limits of their dates.
   doubles or malformed Java UTF-16 strings; see the historical
   [JSON manual](learnings/02-03-json-search-api.md). Current core/model tests cover
   the supported schema and reject malformed client result shapes safely.
-- Headless Edge and student-reported native file-picker acceptance are separate
-  from Node models. Personal existing-document persistence across restart was
-  not repeated; the student accepts the automated persistence evidence.
+- The Phase 6F student confirmed restart persistence in the isolated collection.
   Comprehensive accessibility, browser/device coverage, retrieval quality,
-  scalability and production security have not been established.
-
-Phase 5 implementation is complete; the final closure documentation is ready for
-Stage 1 review. Historical midterm preparation records above do not establish
-later rehearsal or examination outcomes.
+  scalability and production security remain unverified. The application is a
+  localhost academic prototype.
