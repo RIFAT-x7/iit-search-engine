@@ -1153,7 +1153,9 @@ async function main() {
         for (const [mode, label, managed] of [
             ["default", "Fictional text collection", false], ["phrase-demo", "Phrase demo collection", false],
             ["showcase", "Showcase collection", false], ["managed", "Managed TXT collection", true],
-            ["managed-mixed", "Managed TXT, PDF and DOCX collection", true], ["bypass", "Document collection", false]
+            ["managed-mixed", "Managed TXT, PDF and DOCX collection", true],
+            ["lan-admin", "LAN demo collection administration", true],
+            ["lan-read", "LAN demo collection (read-only)", false], ["bypass", "Document collection", false]
         ]) {
             const page = client(mode);
             assert.equal(page.modeLabel.textContent, label);

@@ -12,7 +12,9 @@ const DocumentUi = (() => {
         ["phrase-demo", "Phrase demo collection"],
         ["showcase", "Showcase collection"],
         ["managed", "Managed TXT collection"],
-        ["managed-mixed", "Managed TXT, PDF and DOCX collection"]
+        ["managed-mixed", "Managed TXT, PDF and DOCX collection"],
+        ["lan-admin", "LAN demo collection administration"],
+        ["lan-read", "LAN demo collection (read-only)"]
     ]);
 
     function format(name) {
@@ -21,7 +23,7 @@ const DocumentUi = (() => {
     }
 
     function mode(value) {
-        const mixed = value === "managed-mixed";
+        const mixed = value === "managed-mixed" || value === "lan-admin";
         const managed = mixed || value === "managed";
         return { managed, mixed, label: labels.get(value) ?? "Document collection",
             accept: managed ? (mixed ? [...formats.values()].map(entry => entry.accept).join(",") : formats.get("txt").accept) : "" };

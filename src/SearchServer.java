@@ -20,18 +20,23 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class SearchServer {
     private static final String USAGE = "Usage: SearchServer [--phrase-demo | --showcase | --managed | --managed-mixed]";
 
+    private static final String LAN_USAGE = "LAN usage: SearchServer --managed-lan <private-ipv4> <port>";
+    private static final InetSocketAddress LOCAL = new InetSocketAddress("127.0.0.1", 8080);
+
     public static void main(String[] args) {
         try { start(args); }
         catch (IOException | RuntimeException failure) {
             // Startup diagnostics must not disclose tokens or storage paths.
-            System.err.println("Server startup failed. Check arguments, managed token/storage, web assets and port 8080.");
+            System.err.println("Server startup failed. Check arguments, managed token/storage, web assets and listener ports.");
             System.err.println(USAGE);
+            System.err.println(LAN_USAGE);
             System.exit(1);
         }
     }
 
     // Package access also permits owned integration tests to close the actual server.
     static RunningServer start(String[] args) throws IOException {
+        LanAccess lan = null;
         String collection;
         if (args.length == 0) {
             collection = "data";
@@ -43,10 +48,13 @@ public class SearchServer {
             collection = "data/managed";
         } else if (args.length == 1 && "--managed-mixed".equals(args[0])) {
             collection = "data/managed-mixed";
+        } else if (args.length == 3 && "--managed-lan".equals(args[0])) {
+            lan = LanAccess.configure(args[1], args[2]);
+            collection = "data/lan-demo";
         } else {
             throw new IllegalArgumentException(USAGE);
         }
-        boolean mixed = "data/managed-mixed".equals(collection);
+        boolean mixed = lan != null || "data/managed-mixed".equals(collection);
         boolean managed = mixed || "data/managed".equals(collection);
         String token = managed ? System.getenv("IIT_SEARCH_ADMIN_TOKEN") : null;
         if (managed) { AdminDocumentHandler.validateToken(token); }
@@ -56,8 +64,8 @@ public class SearchServer {
         System.setProperty("sun.net.httpserver.maxReqTime", "15");
         System.setProperty("sun.net.httpserver.maxRspTime", "30");
         DocumentStore store = null;
-        HttpServer server = null;
-        ThreadPoolExecutor workers = null;
+        Listener local = null;
+        Listener reader = null;
         try {
             // Run from the repository root so data and the fixed web files resolve correctly.
             SearchEngine engine;
@@ -71,6 +79,7 @@ public class SearchServer {
             System.out.println("Collection: " + collection);
             System.out.println("Indexed " + engine.getDocumentCount() + " documents.");
             String collectionMode = switch (collection) {
+                case "data/lan-demo" -> "lan-admin";
                 case "data/managed-mixed" -> "managed-mixed";
                 case "data/managed" -> "managed";
                 case "data/phrase_samples" -> "phrase-demo";
@@ -78,75 +87,92 @@ public class SearchServer {
                 default -> "default";
             };
             Map<String, BrowserAsset> assets = loadBrowserAssets(managed, collectionMode);
-
-            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 8080), 0);
-            workers = new ThreadPoolExecutor(4, 4, 0, TimeUnit.MILLISECONDS,
-                    new ArrayBlockingQueue<>(64), new ThreadPoolExecutor.AbortPolicy());
-            server.setExecutor(workers);
-            server.createContext("/", exchange -> {
-                try {
-                    String path = exchange.getRequestURI().getRawPath();
-                    boolean documentRoute = "/document/view".equals(path) || "/document/download".equals(path)
-                            || "/document/text".equals(path);
-                    BrowserAsset asset = assets.get(path);
-                    // Context matching uses prefixes, so accept only exact route paths.
-                    if (asset == null && !"/health".equals(path) && !"/search".equals(path) && !documentRoute) {
-                        exchange.sendResponseHeaders(404, -1);
-                    } else if (!"GET".equals(exchange.getRequestMethod())) {
-                        exchange.getResponseHeaders().set("Allow", "GET");
-                        exchange.sendResponseHeaders(405, -1);
-                    } else if (asset != null) {
-                        if (path.startsWith("/admin.")) {
-                            exchange.getResponseHeaders().set("Cache-Control", "no-store");
-                            exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
-                            exchange.getResponseHeaders().set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
-                        }
-                        sendResponse(exchange, 200, asset.content(), asset.mediaType());
-                    } else if ("/health".equals(path)) {
-                        sendText(exchange, 200, "OK");
-                    } else if (documentRoute) {
-                        sendDocument(exchange, engine, path);
-                    } else {
-                        try {
-                            SearchRequest request = parseQuery(exchange.getRequestURI().getRawQuery());
-                            if ("phrase".equals(request.mode())) {
-                                sendJson(exchange, 200, documentJson(request.query(), request.mode(),
-                                        engine.searchPhrase(request.query())));
-                            } else if ("boolean".equals(request.mode())) {
-                                sendJson(exchange, 200, documentJson(request.query(), request.mode(),
-                                        engine.searchBoolean(request.query())));
-                            } else {
-                                sendJson(exchange, 200, searchJson(request.query(),
-                                        request.k() == null ? engine.search(request.query())
-                                                : engine.searchTopK(request.query(), request.k())));
-                            }
-                        } catch (IllegalArgumentException invalidQuery) {
-                            sendJson(exchange, 400, "{\"error\":"
-                                    + jsonString("Bad request: " + invalidQuery.getMessage()) + "}");
-                            return;
-                        }
-
-                    }
-                } finally {
-                    exchange.close();
-                }
-            });
-            if (store != null) {
-                server.createContext("/admin/", new AdminDocumentHandler(store, token));
+            Map<String, BrowserAsset> readerAssets = lan == null ? null : loadBrowserAssets(false, "lan-read");
+            local = Listener.open(LOCAL);
+            serveReads(local.server(), engine, assets, null);
+            if (lan != null) {
+                // On Windows, HttpServer.stop does not release a bound port
+                // promptly until its dispatcher has started. Enable local reads
+                // first so a failed LAN bind can release the owned local socket.
+                local.server().start();
+                reader = Listener.open(lan.socket());
+                serveReads(reader.server(), engine, readerAssets, lan);
+                reader.server().start();
             }
-            RunningServer running = new RunningServer(server, workers, store);
-            server.start();
+            if (store != null) {
+                local.server().createContext("/admin/", new AdminDocumentHandler(store, token));
+            }
+
+            RunningServer running = new RunningServer(local, reader, store);
+            if (lan == null) { local.server().start(); }
             running.installShutdownHook();
             System.out.println("Listening on http://127.0.0.1:8080");
+            if (lan != null) { System.out.println("LAN read-only listener on " + lan.origin()); }
             return running;
         } catch (IOException | RuntimeException | Error failure) {
-            if (server != null) { server.stop(0); }
-            if (workers != null) { workers.shutdownNow(); }
+            if (reader != null) { reader.abort(); }
+            if (local != null) { local.abort(); }
             if (store != null) {
                 try { store.close(); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
             }
             throw failure;
         }
+    }
+
+    private static void serveReads(HttpServer server, SearchEngine engine,
+                                   Map<String, BrowserAsset> assets, LanAccess lan) {
+        server.createContext("/", exchange -> {
+            try {
+                if (lan != null && !lan.allows(exchange)) {
+                    exchange.sendResponseHeaders(403, -1);
+                    return;
+                }
+                String path = exchange.getRequestURI().getRawPath();
+                boolean documentRoute = "/document/view".equals(path) || "/document/download".equals(path)
+                        || "/document/text".equals(path);
+                BrowserAsset asset = assets.get(path);
+                // Context matching uses prefixes, so accept only exact route paths.
+                if (asset == null && !"/health".equals(path) && !"/search".equals(path) && !documentRoute) {
+                    exchange.sendResponseHeaders(404, -1);
+                } else if (!"GET".equals(exchange.getRequestMethod())) {
+                    exchange.getResponseHeaders().set("Allow", "GET");
+                    exchange.sendResponseHeaders(405, -1);
+                } else if (asset != null) {
+                    if (path.startsWith("/admin.")) {
+                        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                        exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+                        exchange.getResponseHeaders().set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+                    }
+                    sendResponse(exchange, 200, asset.content(), asset.mediaType());
+                } else if ("/health".equals(path)) {
+                    sendText(exchange, 200, "OK");
+                } else if (documentRoute) {
+                    sendDocument(exchange, engine, path);
+                } else {
+                    try {
+                        SearchRequest request = parseQuery(exchange.getRequestURI().getRawQuery());
+                        if ("phrase".equals(request.mode())) {
+                            sendJson(exchange, 200, documentJson(request.query(), request.mode(),
+                                    engine.searchPhrase(request.query())));
+                        } else if ("boolean".equals(request.mode())) {
+                            sendJson(exchange, 200, documentJson(request.query(), request.mode(),
+                                    engine.searchBoolean(request.query())));
+                        } else {
+                            sendJson(exchange, 200, searchJson(request.query(),
+                                    request.k() == null ? engine.search(request.query())
+                                            : engine.searchTopK(request.query(), request.k())));
+                        }
+                    } catch (IllegalArgumentException invalidQuery) {
+                        sendJson(exchange, 400, "{\"error\":"
+                                + jsonString("Bad request: " + invalidQuery.getMessage()) + "}");
+                        return;
+                    }
+
+                }
+            } finally {
+                exchange.close();
+            }
+        });
     }
 
     private record BrowserAsset(String content, String mediaType) { }
@@ -202,16 +228,40 @@ public class SearchServer {
         }
     }
 
+    private record Listener(HttpServer server, ThreadPoolExecutor workers) {
+        static Listener open(InetSocketAddress address) throws IOException {
+            HttpServer server = HttpServer.create(address, 0);
+            ThreadPoolExecutor workers = new ThreadPoolExecutor(4, 4, 0, TimeUnit.MILLISECONDS,
+                    new ArrayBlockingQueue<>(64), new ThreadPoolExecutor.AbortPolicy());
+            server.setExecutor(workers);
+            return new Listener(server, workers);
+        }
+
+        void abort() {
+            server.stop(0);
+            workers.shutdownNow();
+        }
+
+        void stop() {
+            server.stop(1);
+            workers.shutdown();
+        }
+
+        void awaitTermination() throws InterruptedException {
+            if (!workers.awaitTermination(5, TimeUnit.SECONDS)) { workers.shutdownNow(); }
+        }
+    }
+
     static final class RunningServer implements AutoCloseable {
-        private final HttpServer server;
-        private final ThreadPoolExecutor workers;
+        private final Listener local;
+        private final Listener reader;
         private final DocumentStore store;
         private final AtomicBoolean closed = new AtomicBoolean();
         private Thread shutdownHook;
 
-        private RunningServer(HttpServer server, ThreadPoolExecutor workers, DocumentStore store) {
-            this.server = server;
-            this.workers = workers;
+        private RunningServer(Listener local, Listener reader, DocumentStore store) {
+            this.local = local;
+            this.reader = reader;
             this.store = store;
         }
 
@@ -224,12 +274,14 @@ public class SearchServer {
 
         public void close() throws IOException {
             if (!closed.compareAndSet(false, true)) { return; }
-            server.stop(1);
-            workers.shutdown();
+            if (reader != null) { reader.stop(); }
+            local.stop();
             try {
-                if (!workers.awaitTermination(5, TimeUnit.SECONDS)) { workers.shutdownNow(); }
+                if (reader != null) { reader.awaitTermination(); }
+                local.awaitTermination();
             } catch (InterruptedException interrupted) {
-                workers.shutdownNow();
+                if (reader != null) { reader.workers().shutdownNow(); }
+                local.workers().shutdownNow();
                 Thread.currentThread().interrupt();
             } finally {
                 try { if (store != null) { store.close(); } }

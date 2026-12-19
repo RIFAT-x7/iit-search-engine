@@ -8,13 +8,30 @@ The original November planning checkpoint was `bfb28f676a73443a9cc383cb9ccad52b4
 Phase 3.4B was integrated earlier at `39f835359860866b504a487eef929a273c41c614`.
 Listing a future feature here does not establish approval or implementation.
 
-## Current checkpoint: Phase 6F final acceptance
+## Completed milestone: Phase 6F multi-format acceptance
 
 Phase 6E is integrated at `f5d1d71f4964f171bbff0060b6a9772508edf422`.
 The complete offline application regression recorded 975 passes, zero failures
 and three Windows symlink skips. The student separately confirmed all 17
 headed Edge checks, including native uploads, byte-exact downloads and restart
 persistence. See the [final runbook](docs/PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md).
+
+## Remaining post-midterm milestones
+
+The student has prioritized physical multi-computer networking before Phase 7.
+Phase numbers retain their place in the post-midterm roadmap. The later IIT
+and university hall office use cases depend on approved security and
+document-access policies.
+
+| Phase | Status and scope |
+| --- | --- |
+| 7 — Bangla Unicode/Bijoy | Deferred while networking is prioritized. Evaluate Bangla tokenization, Unicode indexing and conversion from legacy Bijoy input separately. |
+| 8 — LAN and practical security | Phase 8A implements a private-interface, read-only LAN listener and keeps administration on the hosting desktop. Three-device acceptance is pending. Later practical access controls and institutional deployment require separate approval. |
+| 9 — OCR and images | Planned separately. Evaluate image-based text recognition and ingestion, including scanned PDFs, after defining the accepted scope. |
+| 10 — Final acceptance | Overall SPL-1 final acceptance after the remaining milestones and their scoped verification. |
+
+Read the [Phase 8A LAN procedure](docs/PHASE_8A_LAN_FOUNDATION.md) for the
+fictional home-network prototype and the physical acceptance checklist.
 
 <a id="current-checkpoint-phase-5-final-closure-november-24-2026"></a>
 
@@ -195,8 +212,10 @@ mixed-format ingestion to the existing retrieval algorithms. Current capabilitie
   collections. Codex did not independently perform these manual checks; no
   comprehensive keyboard, responsive/zoom, assistive-technology or device matrix
   coverage is inferred. Automated models are not a real-browser suite.
-- A localhost-only server configuration at `127.0.0.1:8080`. Cross-computer
-  access and IIT network deployment are not implemented.
+- Existing modes and administrative access stay on loopback. Phase 8A
+  adds opt-in read-only retrieval for an isolated fictional LAN collection.
+  Cross-computer acceptance is pending. IIT and hall office deployment remain
+  outside the prototype.
 - Seventeen learning manuals, listed in the [learning journal](learnings/README.md),
   covering foundations through [optimized Top-K core retrieval](learnings/03-06-optimized-top-k.md)
   and [Top-K HTTP/browser integration](learnings/03-07-top-k-http-browser.md).
@@ -233,7 +252,7 @@ internal network. The supervisor still needs to confirm the deployment arrangeme
 - Network membership alone must never imply authorization. Being connected to
   IIT's network does not grant permission to search or open every document.
 
-The current server still runs only on localhost with fictional documents.
+Existing modes run on localhost. Phase 8A allows read-only retrieval of fictional material on the selected trusted home LAN.
 
 ## Identity and document access
 
@@ -308,9 +327,8 @@ not blanket supervisor approvals.
 | 5B.2B | Completed and integrated (`0532b2b`) | Browser Document Manager; consolidated documentation integrated at `52c6778`; final closure documentation in Stage 1 review. |
 | 6A–6C | Completed bounded extraction foundation | Immutable content, pinned PDFBox and POI, TXT/PDF/DOCX extraction and a separate experimental DOC adapter. |
 | 6D–6E | Completed and integrated | Persistent mixed collections, HTTP administration, canonical previews and readers, original downloads and Midnight Scholar integration. |
-| 6F Stage 1 | Acceptance and documentation | Offline application regression, student-operated Edge acceptance, learning manual and supervisor demonstration runbook. |
-| Future multilingual/OCR scope (formerly proposed Phase 6) | Unconfirmed; not implemented | Bangla/Unicode-aware processing and multilingual retrieval; images/OCR require separate scope and evaluation. |
-| Future permissions/indexing/deployment scope (formerly proposed Phase 7) | Unconfirmed; not implemented | Per-document permissions, persisted-index and indexing optimization proposals, performance/evaluation and approved IIT deployment; Phase 5 already implements persistent documents and full runtime rebuilds. |
+| 6F | Multi-format milestone accepted | Offline application regression, student-operated Edge acceptance, learning manual and supervisor demonstration runbook. |
+| 7–10 | Remaining post-midterm milestones | See the [current Phase 7–10 roadmap](#remaining-post-midterm-milestones). |
 | Future algorithms | Deferred; not implemented | Partial/fuzzy, semantic or other additions only when explicitly justified and agreed after midterm. |
 
 Access controls cannot wait for a later milestone if nonpublic files or shared network

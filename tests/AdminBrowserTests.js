@@ -210,7 +210,7 @@ async function main() {
         assert.equal(page.get("upload-file").files.length, 0);
     });
     await test("Missing or unknown mode cannot unlock or issue administrative mutations", async () => {
-        for (const mode of [null, "unconfigured", "default", "managed-mixed?enabled=true"]) {
+        for (const mode of [null, "unconfigured", "default", "lan-read", "managed-mixed?enabled=true"]) {
             const page = client(mode);
             page.get("admin-token").value = TOKEN;
             await page.submit("unlock-form");
@@ -223,22 +223,24 @@ async function main() {
         }
     });
     await test("Mixed admits original file objects with extension-controlled MIME and picker settings", async () => {
-        for (const [name, type] of [
-            ["a.TxT", "text/plain; charset=utf-8"], ["b.PdF", "application/pdf"],
-            ["বাংলা.DoCX", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]
-        ]) {
-            const page = client("managed-mixed");
-            await page.unlock();
-            assert.match(page.get("upload-file").accept, /\.txt.*\.pdf.*\.docx/);
-            assert.match(page.get("upload-formats").textContent, /1 MiB/);
-            const selected = { ...file(name, 1_048_576), type: "application/octet-stream" };
-            page.choose("upload-file", selected);
-            const pending = page.submit("upload-form");
-            assert.equal(page.requests[1].options.body, selected);
-            assert.equal(page.requests[1].options.headers["Content-Type"], type);
-            assert.equal(new URL(page.requests[1].url, "http://localhost").searchParams.get("name"), name);
-            await completeChange(page, pending, 1, "POST", name, [name]);
-            assert.deepEqual(page.names(), [name]);
+        for (const mode of ["managed-mixed", "lan-admin"]) {
+            for (const [name, type] of [
+                ["a.TxT", "text/plain; charset=utf-8"], ["b.PdF", "application/pdf"],
+                ["বাংলা.DoCX", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]
+            ]) {
+                const page = client(mode);
+                await page.unlock();
+                assert.match(page.get("upload-file").accept, /\.txt.*\.pdf.*\.docx/);
+                assert.match(page.get("upload-formats").textContent, /1 MiB/);
+                const selected = { ...file(name, 1_048_576), type: "application/octet-stream" };
+                page.choose("upload-file", selected);
+                const pending = page.submit("upload-form");
+                assert.equal(page.requests[1].options.body, selected);
+                assert.equal(page.requests[1].options.headers["Content-Type"], type);
+                assert.equal(new URL(page.requests[1].url, "http://localhost").searchParams.get("name"), name);
+                await completeChange(page, pending, 1, "POST", name, [name]);
+                assert.deepEqual(page.names(), [name]);
+            }
         }
     });
     await test("Mixed inventory shows format and safe reader/download links with raw view limited to TXT", async () => {

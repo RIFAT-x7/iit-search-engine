@@ -26,13 +26,18 @@ The browser uses plain HTML, JavaScript and CSS for query composition and
 presentation; Java owns indexing, authoritative HTTP query validation, retrieval
 and keyword ranking.
 
-**Current checkpoint:** Phase 6E is integrated at
+**Completed multi-format milestone:** Phase 6E is integrated at
 `f5d1d71f4964f171bbff0060b6a9772508edf422`. Phase 6F recorded **975 passes,
 zero failures and three Windows symlink skips** in the complete offline
 regression. The student separately confirmed **17 headed Edge checks**.
 Mixed mode indexes UTF-8 TXT, supported machine-readable PDF and supported
 DOCX. See the [final acceptance and demonstration runbook](docs/PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md)
 and the [Phase 6 learning manual](learnings/05-phase6-multiformat-ingestion.md).
+
+The SPL-1 roadmap continues beyond Phase 6F. Phase 8A prioritizes a three-device
+home-network prototype ahead of the deferred Phase 7 Bangla/Bijoy work.
+See the [LAN procedure](docs/PHASE_8A_LAN_FOUNDATION.md) and
+[remaining roadmap](PLANNED_FEATURES.md#remaining-post-midterm-milestones).
 
 <a id="midterm-demonstration"></a>
 
@@ -283,6 +288,14 @@ phrase grammar. Select phrase mode and supply phrase text directly; quotes are
 ordinary separators there. Phrase matching is exact after normalization, not
 character-for-character punctuation or case matching.
 
+Phase 8A adds an explicit dual-listener mode,
+`SearchServer --managed-lan <private-ipv4> <port>`. It uses the dedicated
+`data/lan-demo/` mixed store. The desktop manager stays on
+`127.0.0.1:8080`; the selected private interface exposes read-only
+search and document access. The [LAN procedure](docs/PHASE_8A_LAN_FOUNDATION.md)
+covers host validation, the proposed scoped firewall rule and the
+pending two-laptop acceptance.
+
 ## JSON Search API
 
 ### Search modes
@@ -507,7 +520,7 @@ Completed milestones:
 | Phase 5 consolidated documentation | Implementation guide, runbook and status synchronization; `52c6778340621d9521fb2485144ba10b3e012a73` |
 | Phase 6A–6C | Immutable content, Maven setup, bounded PDF/DOCX extraction and a separate experimental legacy DOC adapter |
 | Phase 6D–6E | Mixed collections, HTTP integration and format-aware Midnight Scholar; `f5d1d71` |
-| Phase 6F Stage 1 | Final acceptance, learning manual and supervisor demonstration runbook |
+| Phase 6F | Accepted multi-format milestone, learning manual and supervisor demonstration runbook |
 
 The Phase 2 integration used `git merge --ff-only feat/browser-client`; later
 reviewed feature branches were also integrated with fast-forward-only merges
@@ -515,10 +528,12 @@ and normal pushes. Phase 3.3B advanced main to `2a228fc`; Phase 3.4A to `498de05
 and Phase 3.4B to `39f8353`, each without a merge commit.
 The [planning document](PLANNED_FEATURES.md) preserves earlier supervisor questions
 and proposed phase numbering. The [original Phase 6 plan](docs/PHASE_6_MULTIFORMAT_INGESTION_PLAN.md)
-preserves the pre-implementation decisions. Posting-level incremental indexing,
-Bangla/Unicode retrieval, OCR, metadata filtering, user-level permissions,
-watchers, broader evaluation and deployment remain unconfirmed scope. Fuzzy
-and semantic retrieval are deferred.
+preserves the pre-implementation decisions. The [remaining roadmap](PLANNED_FEATURES.md#remaining-post-midterm-milestones)
+covers Phase 7 Bangla/Bijoy, Phase 8 LAN and practical security, Phase 9 OCR/images,
+and Phase 10 final acceptance. Phase 8A prototypes read-only LAN retrieval
+for fictional data. Institutional deployment and access to nonpublic documents
+require separate security and permission approval. Posting-level incremental
+indexing, metadata filtering, watchers, fuzzy and semantic search are deferred.
 
 ## Technology and academic scope
 
@@ -585,6 +600,7 @@ data/                    Six fictional demonstration text documents
   showcase/             Optional 25 fictional notes, provenance and measured examples
   managed/              Ignored TXT collection and private .iit-store files
   managed-mixed/        Independent ignored TXT, PDF and DOCX collection
+  lan-demo/             Independent ignored mixed collection for fictional LAN demos
 web/
   index.html            Semantic search form and result containers
   app.js                GET API requests and safe DOM result rendering
@@ -602,7 +618,8 @@ docs/
   MIDTERM_DEMO_RUNBOOK_2026-11.md    Windows startup, verified queries and safe cleanup
   FINAL_REPOSITORY_AUDIT_2026-11.md  Final audit findings and separate regression counts
   PHASE_5B_DEMO_RUNBOOK_2026-11.md  Historical Phase 5 lifecycle and acceptance
-  PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md  Current demonstration and evidence
+  PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md  Multi-format demonstration and acceptance
+  PHASE_8A_LAN_FOUNDATION.md           Opt-in LAN setup and physical acceptance
 learnings/               Learning journal and viva preparation
   README.md             Learning index and reading sequence
   01-phase1-foundations.md
@@ -1338,10 +1355,12 @@ analysis and final viva preparation.
 
 ## Current limitations
 
-- Loopback-only `127.0.0.1:8080`, plain HTTP and one administrator bearer token;
-  no production LAN security, TLS, user accounts or per-document authorization.
-  Public searches and original-byte reads remain unauthenticated. Use fictional
-  or authorized public material; admin authentication does not make documents private.
+- The default and existing collection modes bind only `127.0.0.1:8080`.
+  Opt-in Phase 8A uses plain HTTP for unauthenticated read-only access to a
+  dedicated fictional LAN collection. Administration stays on loopback.
+  Institutional deployment and nonpublic content require approved identity,
+  network and permission controls. TLS, user accounts and per-document
+  authorization remain outside Phase 8A.
 - Managed HTTP accepts one original per write with an inclusive 1 MiB limit.
   TXT rejects NUL. PDF and DOCX extraction is confined to the existing supported
   profiles in mixed mode. Extracted text can differ from page layout and reading
@@ -1382,4 +1401,4 @@ analysis and final viva preparation.
 - The Phase 6F student confirmed restart persistence in the isolated collection.
   Comprehensive accessibility, browser/device coverage, retrieval quality,
   scalability and production security remain unverified. The application is a
-  localhost academic prototype.
+  local and opt-in trusted-LAN academic prototype.
