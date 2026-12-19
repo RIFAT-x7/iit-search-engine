@@ -85,7 +85,7 @@ try {
     $appPath = Resolve-HttpTestClassPath $repoRoot "target\classes;$dependencies"
     $testPath = Resolve-HttpTestClassPath $repoRoot "target\test-classes;$appPath"
     $temp = (New-Item -ItemType Directory -Path (Join-Path $target 'regression-temp')).FullName
-    foreach ($suite in 'BaselineTests', 'PositionalIndexTests', 'PhraseSearchTests', 'BooleanSearchTests',
+    foreach ($suite in 'BaselineTests', 'PositionalIndexTests', 'UnicodeRetrievalTests', 'PhraseSearchTests', 'BooleanSearchTests',
             'TopKSearchTests', 'ShowcaseCorpusTests', 'IndexedDocumentTests', 'RuntimeRebuildTests', 'ManagedDocumentTests', 'MixedManagedDocumentTests',
             'PdfTextExtractorTests', 'DocxTextExtractorTests') {
         Write-Host "Java suite $suite"

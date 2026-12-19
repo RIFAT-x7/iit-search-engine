@@ -192,7 +192,7 @@ public class PdfTextExtractorTests {
             addPage(doc, font, "\u03a9\u03b2");
         });
         equal("Caf\u00e9 \u03a9 \u20ac\n\n\u03a9\u03b2", extract(bytes));
-        equal(List.of(), new TextProcessor().tokenize(extract(mappedPdf("\u03a9\u03b2", 1, 1))));
+        equal(List.of("\u03c9\u03b2"), new TextProcessor().tokenize(extract(mappedPdf("\u03a9\u03b2", 1, 1))));
     }
 
     private static void columns() throws Exception {

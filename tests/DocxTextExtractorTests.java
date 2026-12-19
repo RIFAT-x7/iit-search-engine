@@ -87,10 +87,10 @@ final class DocxTextExtractorTests {
                     cell(p("right"))))));
         });
         run("Unicode and supplementary characters survive", () -> equal("IIT বাংলা 😀 𐐀", read(p("IIT বাংলা 😀 𐐀"))));
-        run("Meaningful Bangla with zero ASCII tokens succeeds", () -> {
+        run("Meaningful Bangla is preserved and yields Unicode tokens", () -> {
             String text = read(p("বাংলা একাডেমিক নোটিশ"));
             equal("বাংলা একাডেমিক নোটিশ", text);
-            equal(List.of(), new TextProcessor().tokenize(text));
+            equal(List.of("বাংলা", "একাডেমিক", "নোটিশ"), new TextProcessor().tokenize(text));
         });
         run("Stop words and adjacent positions survive block separators", () -> {
             equal(List.of("study", "in", "the", "hall", "today"), new TextProcessor().tokenize(

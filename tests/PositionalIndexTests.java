@@ -14,7 +14,7 @@ public class PositionalIndexTests {
         runTest("Reverse-order tokens", PositionalIndexTests::testReverseOrder);
         runTest("Tokens separated by other words", PositionalIndexTests::testGaps);
         runTest("Repeated and nonconsecutive words", PositionalIndexTests::testRepeatedWords);
-        runTest("Case, punctuation, and ASCII tokens", PositionalIndexTests::testNormalization);
+        runTest("Case, punctuation, and Unicode tokens", PositionalIndexTests::testNormalization);
         runTest("Original positions include all stop words", PositionalIndexTests::testStopWordPositions);
         runTest("Stop-word postings preserve searchable frequencies", PositionalIndexTests::testFrequencies);
         runTest("Unknown terms and missing documents", PositionalIndexTests::testMissingEntries);
@@ -100,10 +100,11 @@ public class PositionalIndexTests {
 
     private static void testNormalization() {
         String text = "  JaVa,,SEARCH-engine.TEST! 25_2026 caf\u00e9 \u09ac\u09be\u0982\u09b2\u09be  ";
-        List<String> expected = List.of("java", "search", "engine", "test", "25", "2026", "caf");
+        List<String> expected = List.of("java", "search", "engine", "test", "25", "2026",
+                "caf\u00e9", "\u09ac\u09be\u0982\u09b2\u09be");
         TextProcessor processor = new TextProcessor();
-        check(processor.tokenize(text).equals(expected), "Use the existing ASCII tokenization");
-        check(processor.process(text).equals(expected), "Legacy processing stays unchanged");
+        check(processor.tokenize(text).equals(expected), "Preserve ASCII boundaries and retain Unicode terms");
+        check(processor.process(text).equals(expected), "Retain Unicode terms in keyword processing");
         InvertedIndex index = new InvertedIndex();
         addText(index, 1, text);
         for (int position = 0; position < expected.size(); position++) {

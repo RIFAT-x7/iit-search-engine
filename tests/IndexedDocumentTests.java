@@ -246,10 +246,12 @@ public class IndexedDocumentTests {
                 check(f.engine.findIndexedContent(miss) == null, "Unexpected content for " + miss);
             }
             check(f.engine.getDocumentCount() == 2 && f.engine.search("binaryonly").isEmpty(), "Non-TXT file indexed");
-            check(f.engine.getUniqueTermCount() == 3 && f.engine.getTotalTokens() == 3, "ASCII token counts changed");
+            check(f.engine.getUniqueTermCount() == 4 && f.engine.getTotalTokens() == 4, "Expected three ASCII terms and one Bangla term");
             check(f.engine.getPositionalPostings("java").equals(Map.of(2, List.of(0))), "BOM affected Java position");
-            check(f.engine.getPositionalPostings("python").equals(Map.of(2, List.of(1))), "Python position changed");
-            check(f.engine.getPositionalPostings("ruby").equals(Map.of(2, List.of(2))), "NUL must separate tokens");
+            check(f.engine.getPositionalPostings("\u09ac\u09be\u0982\u09b2\u09be").equals(Map.of(2, List.of(1))),
+                    "Bangla occupies one token position");
+            check(f.engine.getPositionalPostings("python").equals(Map.of(2, List.of(2))), "Emoji must separate tokens");
+            check(f.engine.getPositionalPostings("ruby").equals(Map.of(2, List.of(3))), "NUL must separate tokens");
             check(f.engine.search("java").getFirst().getDocument() == content.document(), "Search metadata is not shared");
             check(f.engine.searchPhrase("python ruby").getFirst() == content.document(), "Phrase metadata is not shared");
         }

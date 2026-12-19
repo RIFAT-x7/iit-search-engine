@@ -207,9 +207,11 @@ public class BooleanSearchTests {
         for (String expression : List.of("java AND", "java OR", "absent AND", "java OR absent AND")) {
             checkInvalid(engine, expression, "Missing operand");
         }
-        for (String expression : List.of("!!!", "java AND ...", "\u09ac\u09be\u0982\u09b2\u09be")) {
+        for (String expression : List.of("!!!", "java AND ...", "\u09be")) {
             checkInvalid(engine, expression, "normalize to one term");
         }
+        check(engine.searchBoolean("\u09ac\u09be\u0982\u09b2\u09be").isEmpty(),
+                "A valid Bangla operand has no matches in an empty index");
     }
 
     private static void testConsecutiveOperators() {

@@ -64,7 +64,9 @@ final class MixedManagedDocumentTests {
                 verify(engine, "বাংলা.DoCx", 3, DocumentFormat.DOCX,
                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "alpha বাংলা beta", docx);
                 check(engine.findIndexedContent("B.pdf") == null && engine.findIndexedContent(null) == null, "Exact/null lookup");
-                check(engine.search("বাংলা").isEmpty(), "ASCII retrieval behavior changed");
+                List<SearchResult> bangla = engine.search("বাংলা");
+                check(bangla.size() == 1 && bangla.get(0).getDocument().getFilename().equals("বাংলা.DoCx"),
+                        "Extracted Bangla is searchable in the mixed collection");
             }
         }
     }

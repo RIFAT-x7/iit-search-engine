@@ -335,7 +335,7 @@ public class SearchEngine {
     /**
      * Evaluates term (AND term)* groups joined by OR, without ranking.
      * Operators are standalone, whitespace-separated AND/OR (case-insensitive).
-     * Each operand must normalize to exactly one ASCII-alphanumeric token using
+     * Each operand must normalize to exactly one Unicode token using
      * the keyword rules. Surrounding punctuation is allowed, but stop words are
      * rejected rather than silently removed. AND/OR are reserved operators.
      * Parentheses, NOT, quoted operands and wildcards are not supported.
