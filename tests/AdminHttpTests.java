@@ -492,6 +492,39 @@ public class AdminHttpTests {
                             && header(response, "Content-Disposition").isEmpty(), "Binary view response");
                 }
             });
+            run("Bilingual mixed formats support Unicode HTTP retrieval and exact originals", () -> {
+                String content = "\u09ac\u09be\u0982\u09b2\u09be harbor \u09a1\u09bc";
+                byte[] unicodeTxt = utf8(content);
+                byte[] unicodeDocx = DocxTextExtractorTests.documentWithText(content);
+                byte[] unicodePdf = PdfTextExtractorTests.mappedPdf(content, 1, 1);
+                String pdfText = PdfTextExtractor.extract(unicodePdf);
+                check(pdfText.equals(content), "PDF ToUnicode extraction differs");
+                status(upload("POST", "\u09a8\u09a6\u09c0.txt", unicodeTxt, "text/plain"), 201);
+                status(upload("POST", "unicode.docx", unicodeDocx, DOCX), 201);
+                status(upload("POST", "unicode.pdf", unicodePdf, PDF), 201);
+                for (String mode : List.of("keyword", "boolean", "phrase")) {
+                    String query = mode.equals("boolean") ? "\u09ac\u09be\u0982\u09b2\u09be AND harbor"
+                            : "\u09ac\u09be\u0982\u09b2\u09be harbor";
+                    var response = search(query, mode);
+                    status(response, 200);
+                    check(text(response).contains("\"query\":\"" + query + "\""), "UTF-8 JSON query");
+                    check(names(response).containsAll(List.of("\u09a8\u09a6\u09c0.txt", "unicode.docx", "unicode.pdf")),
+                            "Mixed Unicode matches in " + mode);
+                }
+                assertTopK("\u09ac\u09be\u0982\u09b2\u09be harbor");
+                check(names(search("\u09dc", "keyword")).containsAll(
+                        List.of("\u09a8\u09a6\u09c0.txt", "unicode.docx", "unicode.pdf")), "Canonical equivalence");
+                assertCanonical("\u09a8\u09a6\u09c0.txt", unicodeTxt);
+                assertCanonical("unicode.docx", utf8(content));
+                assertCanonical("unicode.pdf", utf8(content));
+                check(Arrays.equals(get("/document/download?name=" + encode("\u09a8\u09a6\u09c0.txt")).body(), unicodeTxt),
+                        "TXT original");
+                check(Arrays.equals(get("/document/download?name=unicode.docx").body(), unicodeDocx), "DOCX original");
+                check(Arrays.equals(get("/document/download?name=unicode.pdf").body(), unicodePdf), "PDF original");
+                for (String name : List.of("\u09a8\u09a6\u09c0.txt", "unicode.docx", "unicode.pdf")) {
+                    status(admin("DELETE", name, null), 200);
+                }
+            });
             run("MIME, byte-format and legacy DOC rejection preserve the collection", () -> {
                 status(upload("POST", "bad.pdf", pdf, "text/plain"), 415);
                 status(upload("POST", "bad.pdf", pdf, PDF + "; charset=utf-8"), 415);

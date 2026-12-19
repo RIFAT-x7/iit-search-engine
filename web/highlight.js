@@ -4,20 +4,68 @@ const HighlightPresentation = (() => {
 
     function tokens(text) {
         if (typeof text !== "string") { return null; }
-        const lower = text.toLowerCase();
-        // A length-changing Unicode case conversion cannot safely reuse source offsets.
-        if (lower.length !== text.length) { return null; }
+        const original = tokenSpans(text);
+        const normalized = text.normalize("NFC").toLowerCase().normalize("NFC");
+        if (normalized === text) { return original; }
+        const terms = tokenSpans(normalized);
+        // Pair complete tokens, never character indices. Lowercase can expand a token
+        // or choose a different sigma across punctuation. Reject ambiguous alignment.
+        // JDK and JS differ for "\u039f\u03a3-\u0391" and "\u039f\u03a3_\u0391":
+        // JDK yields "\u03bf\u03c3|\u03b1", whereas JS yields "\u03bf\u03c2|\u03b1".
+        if (original.length !== terms.length) { return null; }
+        const comparable = term => term.replace(/\u03c2/g, "\u03c3");
+        for (let i = 0; i < original.length; i++) {
+            const isolated = original[i].term.normalize("NFC").toLowerCase().normalize("NFC");
+            if (comparable(isolated) !== comparable(terms[i].term)) { return null; }
+            original[i].term = terms[i].term;
+        }
+        return original;
+    }
+
+    function tokenSpans(text) {
         const result = [];
         let start = -1;
-        for (let i = 0; i <= lower.length; i++) {
-            const code = lower.charCodeAt(i);
-            const word = (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
-            if (word && start < 0) { start = i; }
-            if (!word && start >= 0) {
-                result.push({ term: lower.slice(start, i), start, end: i });
+        let end = -1;
+        let sourceTerm = "";
+        const points = [...text];
+        const offsets = [];
+        let offset = 0;
+        for (const point of points) {
+            offsets.push(offset);
+            offset += point.length;
+        }
+        function finish() {
+            if (start >= 0) {
+                result.push({ term: sourceTerm, start: offsets[start], end });
                 start = -1;
+                sourceTerm = "";
             }
         }
+        for (let i = 0; i < points.length; i++) {
+            const cp = points[i].codePointAt(0);
+            const category = /[\p{L}\p{Nd}]/u.test(points[i]);
+            const mark = /\p{M}/u.test(points[i]);
+            const consonant = point => {
+                if (!point) { return false; }
+                const value = point.codePointAt(0);
+                return ((value >= 0x0995 && value <= 0x09b9) && /\p{L}/u.test(point))
+                    || value === 0x09ce;
+            };
+            let base = i - 2;
+            if (base >= 0 && points[base] === "\u09bc") { base--; }
+            const preceding = base >= 0 ? points[base].normalize("NFC") : "";
+            const following = i + 1 < points.length ? points[i + 1].normalize("NFC") : "";
+            const joiner = (cp === 0x200c || cp === 0x200d) && i >= 2
+                && points[i - 1] === "\u09cd" && consonant(preceding) && consonant(following);
+            if (category || ((mark || joiner) && start >= 0)) {
+                if (start < 0) { start = i; }
+                sourceTerm += points[i];
+                end = offsets[i] + points[i].length;
+            } else {
+                finish();
+            }
+        }
+        finish();
         return result;
     }
 
@@ -94,6 +142,25 @@ const HighlightPresentation = (() => {
         }
         if (splitsSurrogate(text, start)) { start--; }
         if (splitsSurrogate(text, end)) { end++; }
+        // Expand the window to whole grapheme clusters, including combining sequences.
+        if (typeof Intl.Segmenter === "function") {
+            for (const segment of new Intl.Segmenter("und", { granularity: "grapheme" }).segment(text)) {
+                const boundary = segment.index;
+                const after = boundary + segment.segment.length;
+                if (boundary < start && start < after) { start = boundary; }
+                if (boundary < end && end < after) { end = after; break; }
+                if (boundary >= end) { break; }
+            }
+        } else {
+            // Keep combining marks attached when the browser lacks grapheme segmentation.
+            while (start > 0 && /\p{M}/u.test(String.fromCodePoint(text.codePointAt(start)))) {
+                start--;
+                if (splitsSurrogate(text, start)) { start--; }
+            }
+            while (end < text.length && /\p{M}/u.test(String.fromCodePoint(text.codePointAt(end)))) {
+                end += String.fromCodePoint(text.codePointAt(end)).length;
+            }
+        }
         return {
             text: text.slice(start, end), start, end,
             leading: start > 0, trailing: end < text.length,

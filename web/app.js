@@ -61,13 +61,15 @@ function updatePreview() {
         const words = [];
         for (let w = 0; w < groups[g].length; w++) {
             const word = groups[g][w].trim();
+            const tokens = HighlightPresentation.tokens(word);
             let reason = "";
             if (word === "") {
                 reason = "Enter a searchable word.";
-            } else if (!/^[A-Za-z0-9]+$/.test(word)) {
+            } else if (!tokens || tokens.length !== 1 || tokens[0].start !== 0
+                    || tokens[0].end !== word.length || /[()\[\]{}"'*?&|]/u.test(word)) {
                 // Deliberately stricter than raw API punctuation normalization: never alter an operand.
-                reason = "Use one word of ASCII letters or digits, without spaces or punctuation.";
-            } else if (reservedWords.includes(word.toLowerCase())) {
+                reason = "Use one Unicode word without spaces or punctuation.";
+            } else if (reservedWords.includes(tokens[0].term)) {
                 reason = "Stop words and AND, OR, NOT cannot be search words.";
             }
             wordInputs[g][w].setAttribute("aria-invalid", reason ? "true" : "false");

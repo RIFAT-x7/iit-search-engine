@@ -31,6 +31,16 @@ function Assert-FreePort {
     }
 }
 
+function Invoke-LanHttpRegression([string] $RunnerPath, [string] $ClassPath) {
+    $configured = [Environment]::GetEnvironmentVariables('Process').Contains('IIT_LAN_TEST_ADDRESS')
+    if (-not $configured) {
+        Write-Host 'SKIP: LAN HTTP acceptance (IIT_LAN_TEST_ADDRESS is not configured).'
+        return
+    }
+    & $RunnerPath -ClassPath $ClassPath
+    if ($LASTEXITCODE -ne 0) { throw 'LAN HTTP suite failed' }
+}
+
 function Read-OwnedIdentity([Diagnostics.Process] $Process) {
     $start = $Process.StartInfo
     # ProcessStartInfo launches the quoted executable followed by its raw argument string.

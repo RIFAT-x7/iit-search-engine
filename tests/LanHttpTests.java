@@ -67,6 +67,7 @@ final class LanHttpTests {
         String docxText = "Lantern harbor moonquill";
         byte[] docx = DocxTextExtractorTests.documentWithText(docxText);
         byte[] replacement = PdfTextExtractorTests.pdf("Harbor lantern silverwake");
+        byte[] bilingualReplacement = "\u09a8\u09a4\u09c1\u09a8 harbor \u09a1\u09bc".getBytes(StandardCharsets.UTF_8);
         try (var server = SearchServer.start(launch)) {
             check("Separate route modes on both listeners",
                     text(get(LOCAL, "/")).contains("data-collection-mode=\"lan-admin\"")
@@ -94,6 +95,17 @@ final class LanHttpTests {
                     write("POST", "notice.txt", txt, DocumentFormat.TXT) == 201
                             && write("POST", "map.pdf", pdf, DocumentFormat.PDF) == 201
                             && write("POST", "notes.docx", docx, DocumentFormat.DOCX) == 201);
+            byte[] bilingual = "\u09ac\u09be\u0982\u09b2\u09be harbor \u09a1\u09bc".getBytes(StandardCharsets.UTF_8);
+            check("Local bilingual upload becomes searchable through both listeners",
+                    write("POST", "unicode.txt", bilingual, DocumentFormat.TXT) == 201
+                            && text(get(lan, "/search?q=%E0%A7%9C")).contains("unicode.txt")
+                            && text(get(lan, "/search?q=%E0%A7%9C")).equals(text(get(LOCAL, "/search?q=%E0%A7%9C")))
+                            && Arrays.equals(get(lan, "/document/download?name=unicode.txt").body(), bilingual));
+            check("Bilingual replacement publishes new index and original to both listeners",
+                    write("PUT", "unicode.txt", bilingualReplacement, DocumentFormat.TXT) == 200
+                            && text(get(lan, "/search?q=%E0%A6%A8%E0%A6%A4%E0%A7%81%E0%A6%A8")).contains("unicode.txt")
+                            && !text(get(lan, "/search?q=%E0%A6%AC%E0%A6%BE%E0%A6%82%E0%A6%B2%E0%A6%BE")).contains("unicode.txt")
+                            && Arrays.equals(get(lan, "/document/download?name=unicode.txt").body(), bilingualReplacement));
             String results = text(get(lan, "/search?q=lantern"));
             check("LAN search reflects the same published index as loopback",
                     results.equals(text(get(LOCAL, "/search?q=lantern")))
@@ -129,6 +141,9 @@ final class LanHttpTests {
                     text(get(lan, "/search?q=silverwake")).contains("map.pdf")
                             && download(lan, "map.pdf", replacement, DocumentFormat.PDF)
                             && get(lan, "/document/download?name=notes.docx").statusCode() == 404);
+            check("Restart rebuilds bilingual replacement and preserves exact bytes",
+                    text(get(lan, "/search?q=%E0%A6%A8%E0%A6%A4%E0%A7%81%E0%A6%A8")).contains("unicode.txt")
+                            && Arrays.equals(get(lan, "/document/download?name=unicode.txt").body(), bilingualReplacement));
         }
         check("Restarted server releases both owned listeners",
                 canBind(InetAddress.getLoopbackAddress(), 8080) && canBind(address, port));

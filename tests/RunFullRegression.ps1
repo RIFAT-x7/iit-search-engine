@@ -85,6 +85,8 @@ try {
     $appPath = Resolve-HttpTestClassPath $repoRoot "target\classes;$dependencies"
     $testPath = Resolve-HttpTestClassPath $repoRoot "target\test-classes;$appPath"
     $temp = (New-Item -ItemType Directory -Path (Join-Path $target 'regression-temp')).FullName
+    & $node (Join-Path $PSScriptRoot 'TokenizerParity.js') $java $testPath
+    if ($LASTEXITCODE -ne 0) { throw 'JavaScript/Java tokenizer parity failed' }
     foreach ($suite in 'BaselineTests', 'PositionalIndexTests', 'UnicodeRetrievalTests', 'PhraseSearchTests', 'BooleanSearchTests',
             'TopKSearchTests', 'ShowcaseCorpusTests', 'IndexedDocumentTests', 'RuntimeRebuildTests', 'ManagedDocumentTests', 'MixedManagedDocumentTests',
             'PdfTextExtractorTests', 'DocxTextExtractorTests') {
@@ -96,6 +98,8 @@ try {
     & (Join-Path $PSScriptRoot 'RunHttpIntegrationTests.ps1') -ClassPath $appPath
     & (Join-Path $PSScriptRoot 'RunAdminHttpTests.ps1') -ClassPath $appPath -TestClassPath $testPath
     Assert-FreePort
+    Invoke-LanHttpRegression (Join-Path $PSScriptRoot 'RunLanHttpTests.ps1') $testPath
+    if ([Environment]::GetEnvironmentVariables('Process').Contains('IIT_LAN_TEST_ADDRESS')) { Assert-FreePort }
 
     foreach ($asset in 'web/app.js', 'web/highlight.js', 'web/document-ui.js', 'web/reader.js', 'web/admin.js',
             'tests/BrowserClientTests.js', 'tests/HighlightPresentationTests.js', 'tests/AdminBrowserTests.js') {

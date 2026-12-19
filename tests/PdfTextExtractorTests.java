@@ -271,7 +271,7 @@ public class PdfTextExtractorTests {
         rejects(DocumentExtractionException.Reason.INVALID_PDF, () -> extract(mappedPdf("\u0000", 1, 1)));
     }
 
-    private static byte[] mappedPdf(String text, int rows, int glyphsPerRow) throws IOException {
+    static byte[] mappedPdf(String text, int rows, int glyphsPerRow) throws IOException {
         return fixture(doc -> {
             PDFont font;
             try (InputStream fontBytes = fontData()) {

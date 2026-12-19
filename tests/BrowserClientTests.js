@@ -829,7 +829,7 @@ async function main() {
         ["reserved operators and all stop words", ["AND", "or", "NoT", "a", "an", "the", "is", "are", "of", "to", "in", "for", "with", "THE"]],
         ["punctuation, parentheses, quotes and wildcards", ["java,", ".java", "java-python", "java_python", "java.python", "(java)", "[java]", "{java}",
             '"java"', "'java'", "java*", "jav?", "java|python", "java&python", "<script>", "!!!"]],
-        ["non-ASCII input", ["\u09ac\u09be\u0982\u09b2\u09be", "caf\u00e9", "\uff12", "\ud83d\ude00"]]
+        ["emoji-only input", ["\ud83d\ude00"]]
     ]) {
         await test("Advanced Search rejects " + kind + " without a partial preview or request", async () => {
             for (const word of words) {
@@ -847,6 +847,19 @@ async function main() {
             }
         });
     }
+    await test("Advanced Search accepts Unicode operands", async () => {
+        for (const word of ["\u09ac\u09be\u0982\u09b2\u09be", "java\u09ac\u09be",
+                "cafe\u0301", "\u0995\u09cd\u200d\u09b7", "\u09e7\u09e8", "\u09dc"]) {
+            const page = client();
+            page.mode("boolean");
+            page.setGroups([[word]]);
+            assert.equal(page.input(0, 0).attributes["aria-invalid"], "false");
+            const pending = page.submit();
+            assert.equal(new URL(page.requests[0].url, "http://localhost").searchParams.get("q"), word);
+            page.respond(0, { results: [] });
+            await pending;
+        }
+    });
     await test("An empty OR group is never silently discarded", async () => {
         const page = client();
         page.mode("boolean");

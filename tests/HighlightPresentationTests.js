@@ -33,6 +33,67 @@ async function reader(parameters, text = "Java, programming.\nOriginal text.", r
     return { elements, requests };
 }
 async function main() {
+    await test("Bilingual reader and snippet preserve original text and safely mark a phrase", async () => {
+        const bangla = "\u09ac\u09be\u0982\u09b2\u09be";
+        const source = "<script>" + bangla + " harbor</script> " + bangla + " harbor";
+        const query = bangla + " harbor";
+        const matches = highlight.ranges(source, query, "phrase");
+        const excerpt = highlight.snippet(source, matches);
+        const node = dom().createElement("div");
+        highlight.render(node, excerpt.text, excerpt.ranges);
+        assert.equal(node.textContent, source);
+        assert.deepEqual(node.children.filter(child => child.tagName === "mark").map(child => child.textContent),
+            [bangla, "harbor", bangla, "harbor"]);
+        const page = await reader("?" + new URLSearchParams({ name: "notes.txt", q: query, mode: "phrase" }), source);
+        assert.equal(page.elements["document-text"].textContent, source);
+        assert.equal(page.elements["document-text"].children.filter(child => child.tagName === "mark").length, 4);
+    });
+    await test("Unicode highlights retain original UTF-16 offsets and repeated phrases", () => {
+        const source = "\ud83d\ude00 cafe\u0301 \u00e9 \u0130 \ud801\udc00 \u0995\u09cd\u200d\u09b7 cafe\u0301";
+        for (const query of ["caf\u00e9", "e\u0301", "i\u0307", "\ud801\udc28", "\u0995\u09cd\u200d\u09b7"]) {
+            for (const range of highlight.ranges(source, query, "keyword")) {
+                assert.ok(range.start >= 2 && range.end <= source.length);
+                assert.equal(highlight.tokens(source.slice(range.start, range.end))[0].term,
+                    highlight.tokens(query)[0].term);
+            }
+            assert.ok(highlight.ranges(source, query, "keyword").length);
+        }
+        assert.deepEqual(words("caf\u00e9 cafe\u0301 caf\u00e9", "cafe\u0301 caf\u00e9", "phrase"),
+            ["caf\u00e9", "cafe\u0301", "caf\u00e9"]);
+    });
+    await test("Snippet boundaries preserve an unhighlighted combining sequence", () => {
+        const source = "java " + "x ".repeat(97) + "e\u0301" + "z ".repeat(100);
+        const excerpt = highlight.snippet(source, highlight.ranges(source, "java", "keyword"));
+        assert.notEqual(source.charCodeAt(excerpt.end), 0x0301);
+    });
+    await test("Contextual lowercase, expansion and composition preserve exact phrase spans", () => {
+        const source = "\ud83d\ude00 \u0130 \u039f\u03a3'\u0391 cafe\u0301 \ud801\udc00";
+        const query = "i\u0307 \u03bf\u03c3 \u03b1 caf\u00e9 \ud801\udc28";
+        const matches = highlight.ranges(source, query, "phrase");
+        assert.deepEqual(matches, [
+            { start: 3, end: 4 }, { start: 5, end: 7 }, { start: 8, end: 9 },
+            { start: 10, end: 15 }, { start: 16, end: 18 }
+        ]);
+        const target = dom().createElement("pre");
+        highlight.render(target, source, matches);
+        assert.equal(target.textContent, source);
+        assert.equal(words("\u039f\u03a3 \u0391", "\u03bf\u03c2").length, 1);
+    });
+    await test("Snippet fallback protects combining marks and surrogate pairs at both edges", () => {
+        const module = { exports: {} };
+        vm.runInNewContext(fs.readFileSync("web/highlight.js", "utf8"), { module, Intl: { Segmenter: undefined } });
+        const fallback = module.exports;
+        for (const sequence of ["e\u0301", "\ud83d\ude00", "e\ud834\udd65"]) {
+            const atEnd = "java " + " ".repeat(194) + sequence + " ".repeat(100);
+            const end = fallback.snippet(atEnd, fallback.ranges(atEnd, "java", "keyword"));
+            assert.equal(end.end, 199 + sequence.length);
+            assert.ok(end.text.endsWith(sequence));
+            const atStart = " ".repeat(99) + sequence + " ".repeat(70 - sequence.length) + " java " + " ".repeat(250);
+            const start = fallback.snippet(atStart, fallback.ranges(atStart, "java", "keyword"));
+            assert.equal(start.start, 99);
+            assert.ok(start.text.startsWith(sequence));
+        }
+    });
     await test("Keyword normalization removes exactly the twelve stop words", () => {
         assert.deepEqual(words("a an the and or is are of to in for with JAVA 25", "A an THE and or IS are of to in for with java 25"), ["JAVA", "25"]);
     });
@@ -94,11 +155,11 @@ async function main() {
     });
     await test("Unicode surrounds ASCII tokens without corrupting offsets", () => {
         const source = "😀বাংলাJAVA😀éjavaé";
-        assert.deepEqual(words(source, "java"), ["JAVA", "java"]);
-        assert.equal(highlight.ranges(source, "java", "keyword")[0].start, source.indexOf("JAVA"));
+        assert.deepEqual(words(source, "java"), []);
+        assert.equal(highlight.tokens(source)[0].start, 2);
     });
     await test("Length-changing case normalization conservatively omits highlights", () => {
-        assert.deepEqual(words("İ java", "java"), []);
+        assert.deepEqual(words("İ java", "java"), ["java"]);
         assert.deepEqual(words("java", "İjava"), []);
     });
     await test("Short snippets preserve every original character without ellipses", () => {
