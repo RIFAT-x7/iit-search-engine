@@ -2,6 +2,7 @@ import edu.du.iit.spl1.docworker.protocol.Frame;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -14,6 +15,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.Attributes;
 import java.util.jar.JarOutputStream;
@@ -39,17 +41,19 @@ final class DocWorkerSupervisor implements AutoCloseable {
     record Evidence(Frame.Result result, boolean started, boolean exited, Integer exitCode, boolean cleaned,
                     String termination, String overflow, String diagnostics, long stageNanos,
                     long elapsedNanos, int stdoutBytes, int stderrBytes, long pid, int snapshotBytes,
-                    String inputHash, String snapshotHash) {}
+                    String inputHash, String snapshotHash, Exception failure) {}
 
     // Hooks are package-private test seams. The adapter cannot take a control mode from callers.
     interface Hooks {
         default void at(String point) throws IOException, InterruptedException {}
+        default long nanoTime() { return System.nanoTime(); }
         default Process start(ProcessBuilder builder) throws IOException { return builder.start(); }
         default InputStream pipe(InputStream input, boolean stdout) { return input; }
     }
 
     private final Path java;
     private final Path staging;
+    private final Object stagingKey;
     private final Hooks hooks;
     private final Object gate = new Object();
     private final List<Job> retainedFailures = new ArrayList<>(MAX_ACTIVE);
@@ -64,38 +68,50 @@ final class DocWorkerSupervisor implements AutoCloseable {
     DocWorkerSupervisor(Path java, Path staging, Hooks hooks) throws IOException {
         this.java = java;
         this.staging = DocWorkerBundle.canonicalDirectory(staging);
+        this.stagingKey = identity(staging);
         this.hooks = hooks;
     }
 
     Evidence invoke(byte[] input, Child child, Duration deadline, DocWorkerBundle verifiedBundle) {
-        long started = System.nanoTime();
+        long started = hooks.nanoTime();
         Job job = new Job();
         if (input == null || input.length == 0 || input.length > Frame.MAX_INPUT) {
-            return job.evidence(Frame.Status.INPUT_LIMIT, started);
+            return job.evidence(Frame.Status.INPUT_LIMIT, hooks.nanoTime() - started);
         }
         synchronized (gate) {
             if (closed || poisoned || active >= MAX_ACTIVE || Thread.currentThread().isInterrupted()) {
-                return job.evidence(Frame.Status.CHILD_PROCESS_FAILURE, started);
+                return job.evidence(Frame.Status.CHILD_PROCESS_FAILURE, hooks.nanoTime() - started);
             }
             active++;
         }
         long stop = started + deadline.toNanos();
         try {
-            checkActive(stop);
-            byte[] snapshot = input.clone();
-            if (verifiedBundle != null) {
-                verifiedBundle.verify();
+            try {
+                checkActive(stop);
+                byte[] snapshot = input.clone();
+                hooks.at("before-verification");
+                checkActive(stop);
+                if (verifiedBundle != null) {
+                    verifiedBundle.verify(() -> checkActive(stop));
+                }
+                hooks.at("before-staging");
+                stage(job, snapshot, stop);
+                requireOwned(job.directory, job.directoryKey, true);
+                checkActive(stop);
+                writeLaunchClasspath(job, child.classpath());
+            } finally {
+                job.stageNanos = hooks.nanoTime() - started;
             }
-            stage(job, snapshot);
-            writeLaunchClasspath(job, child.classpath());
-            job.stageNanos = System.nanoTime() - started;
             job.result = run(job, child, stop);
         } catch (Expired e) {
+            job.failure = e;
             job.fail(Frame.Status.TIMEOUT);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException | InterruptedIOException e) {
+            job.failure = e;
             job.interrupted = true;
             job.fail(Frame.Status.CHILD_PROCESS_FAILURE);
         } catch (IOException | RuntimeException e) {
+            job.failure = e;
             job.fail(Frame.Status.CHILD_PROCESS_FAILURE);
         } finally {
             try {
@@ -103,11 +119,20 @@ final class DocWorkerSupervisor implements AutoCloseable {
                 try {
                     finish(job);
                 } catch (RuntimeException e) {
+                    job.recordCleanup(e);
                     job.cleaned = false;
                     job.unresolved = true;
                 }
                 job.interrupted |= Thread.interrupted();
                 if (!job.cleaned) {
+                    if (job.failure == null && job.result.status() != Frame.Status.OK
+                            && job.result.status() != Frame.Status.DISCOVERED) {
+                        job.failure = new IOException("Worker result before cleanup: " + job.result.status());
+                    }
+                    if (job.cleanupFailure != null) {
+                        if (job.failure == null) { job.failure = job.cleanupFailure; }
+                        else { job.failure.addSuppressed(job.cleanupFailure); }
+                    }
                     job.fail(Frame.Status.CLEANUP_FAILURE);
                 } else if (job.interrupted || closed) {
                     job.fail(Frame.Status.CHILD_PROCESS_FAILURE);
@@ -118,6 +143,14 @@ final class DocWorkerSupervisor implements AutoCloseable {
                         poisoned = true;
                         retainedFailures.add(job);
                     }
+                    if (job.result.status() == Frame.Status.OK || job.result.status() == Frame.Status.DISCOVERED) {
+                        if (closed || poisoned || Thread.currentThread().isInterrupted()) {
+                            job.fail(Frame.Status.CHILD_PROCESS_FAILURE);
+                        } else if (stop - hooks.nanoTime() <= 0) {
+                            job.failure = new Expired();
+                            job.fail(Frame.Status.TIMEOUT);
+                        }
+                    }
                     active--;
                     gate.notifyAll();
                 }
@@ -126,7 +159,7 @@ final class DocWorkerSupervisor implements AutoCloseable {
                 }
             }
         }
-        return job.evidence(job.result.status(), started);
+        return job.evidence(job.result.status(), hooks.nanoTime() - started);
     }
 
     private static void writeLaunchClasspath(Job job, String classpath) throws IOException {
@@ -140,7 +173,8 @@ final class DocWorkerSupervisor implements AutoCloseable {
         attributes.put(Attributes.Name.MANIFEST_VERSION, "1.0");
         attributes.put(Attributes.Name.CLASS_PATH, classpathUrls);
         Path file = job.directory.resolve("worker-classpath.jar");
-        try (OutputStream output = Files.newOutputStream(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+        try (OutputStream output = Files.newOutputStream(file, StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
             job.launchClasspath = file;
             job.launchClasspathKey = identity(file);
             try (var jar = new JarOutputStream(output, manifest)) {
@@ -149,24 +183,32 @@ final class DocWorkerSupervisor implements AutoCloseable {
         }
     }
 
-    private void stage(Job job, byte[] snapshot) throws IOException, InterruptedException {
-        if (!DocWorkerBundle.canonicalDirectory(staging).equals(staging)) {
-            throw new IOException("Staging unavailable");
-        }
+    private void stage(Job job, byte[] snapshot, long stop) throws IOException, InterruptedException {
+        checkActive(stop);
         job.inputHash = HexFormat.of().formatHex(DocWorkerBundle.digest().digest(snapshot));
+        requireOwned(staging, stagingKey, true);
+        checkActive(stop);
         job.directory = Files.createTempDirectory(staging, "doc-");
         job.directoryKey = identity(job.directory);
         hooks.at("created-job");
+        requireOwned(job.directory, job.directoryKey, true);
+        checkActive(stop);
         job.temp = Files.createDirectory(job.directory.resolve("tmp"));
         job.tempKey = identity(job.temp);
         Path file = job.directory.resolve("input.doc");
-        try (OutputStream output = Files.newOutputStream(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+        checkActive(stop);
+        try (OutputStream output = Files.newOutputStream(file, StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
             job.file = file;
             job.fileKey = identity(file);
             hooks.at("stage-write");
+            checkActive(stop);
             output.write(snapshot);
         }
-        try (DigestInputStream input = new DigestInputStream(Files.newInputStream(file), DocWorkerBundle.digest())) {
+        checkActive(stop);
+        requireOwned(job.file, job.fileKey, false);
+        try (DigestInputStream input = new DigestInputStream(
+                Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS), DocWorkerBundle.digest())) {
             job.snapshotBytes = input.readNBytes(snapshot.length + 1).length;
             job.snapshotHash = HexFormat.of().formatHex(input.getMessageDigest().digest());
             if (job.snapshotBytes != snapshot.length || Files.size(file) != snapshot.length
@@ -176,7 +218,7 @@ final class DocWorkerSupervisor implements AutoCloseable {
         }
     }
 
-    private Frame.Result run(Job job, Child child, long stop) throws IOException, InterruptedException, Expired {
+    private Frame.Result run(Job job, Child child, long stop) throws IOException, InterruptedException {
         List<String> command = new ArrayList<>(List.of(java.toString(), "-Xms16m", "-Xmx256m", "-XX:-UsePerfData",
                 "-Dfile.encoding=UTF-8", "-Djava.io.tmpdir=tmp", "-XX:-CreateCoredumpOnCrash",
                 "-XX:ErrorFile=tmp/hs_err_pid%p.log", "-cp", job.launchClasspath.getFileName().toString(),
@@ -189,6 +231,12 @@ final class DocWorkerSupervisor implements AutoCloseable {
         env.put("TMP", job.temp.toString());
         env.put("TMPDIR", job.temp.toString());
         hooks.at("before-start");
+        checkActive(stop);
+        requireOwned(staging, stagingKey, true);
+        requireOwned(job.directory, job.directoryKey, true);
+        requireOwned(job.temp, job.tempKey, true);
+        requireOwned(job.file, job.fileKey, false);
+        requireOwned(job.launchClasspath, job.launchClasspathKey, false);
         checkActive(stop);
         job.process = hooks.start(builder); // Retain immediately, before any operation that may fail.
         job.exited = false;
@@ -229,18 +277,18 @@ final class DocWorkerSupervisor implements AutoCloseable {
                 checkActive(stop);
                 return decoded;
             }
-            TimeUnit.NANOSECONDS.sleep(Math.max(1, Math.min(stop - System.nanoTime(), POLL)));
+            TimeUnit.NANOSECONDS.sleep(Math.max(1, Math.min(stop - hooks.nanoTime(), POLL)));
         }
     }
 
-    private void checkActive(long stop) throws InterruptedException, IOException, Expired {
-        if (Thread.interrupted()) {
-            throw new InterruptedException();
+    private void checkActive(long stop) throws IOException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedIOException("DOC request interrupted");
         }
         if (closed || poisoned) {
             throw new IOException("Worker unavailable");
         }
-        if (stop - System.nanoTime() <= 0) {
+        if (stop - hooks.nanoTime() <= 0) {
             throw new Expired();
         }
     }
@@ -265,19 +313,26 @@ final class DocWorkerSupervisor implements AutoCloseable {
                 join(job, job.stdout, stop);
                 join(job, job.stderr, stop);
             }
-            resources = close(job.in) & close(job.out) & close(job.err);
+            resources = close(job, job.in) & close(job, job.out) & close(job, job.err);
             join(job, job.stdout, stop);
             join(job, job.stderr, stop);
-            resources &= job.exited && stopped(job.stdout) && stopped(job.stderr);
+            if (!job.exited || !stopped(job.stdout) || !stopped(job.stderr)) {
+                job.recordCleanup(new IOException("Worker process or pipe reader still active after cleanup: " + job.pid));
+                resources = false;
+            }
         }
         boolean paths = true;
         if (job.directory != null) {
-            paths = job.exited && stillOwned(job.directory, job.directoryKey, true);
+            paths = resources && stillOwned(staging, stagingKey, true)
+                    && stillOwned(job.directory, job.directoryKey, true);
             if (paths) {
-                boolean fileRemoved = remove(job.file, job.fileKey, false);
-                boolean classpathRemoved = remove(job.launchClasspath, job.launchClasspathKey, false);
-                boolean tempRemoved = remove(job.temp, job.tempKey, true);
-                paths = fileRemoved && classpathRemoved && tempRemoved && remove(job.directory, job.directoryKey, true);
+                boolean fileRemoved = remove(job, job.file, job.fileKey, false);
+                boolean classpathRemoved = remove(job, job.launchClasspath, job.launchClasspathKey, false);
+                boolean tempRemoved = remove(job, job.temp, job.tempKey, true);
+                paths = fileRemoved && classpathRemoved && tempRemoved
+                        && remove(job, job.directory, job.directoryKey, true);
+            } else {
+                job.recordCleanup(new IOException("Job directory cleanup refused: " + job.directory));
             }
         }
         job.unresolved = !resources || !paths;
@@ -285,6 +340,7 @@ final class DocWorkerSupervisor implements AutoCloseable {
         try {
             hooks.at("cleanup-confirmation");
         } catch (IOException e) {
+            job.recordCleanup(e);
             job.cleaned = false;
         } catch (InterruptedException e) {
             job.interrupted = true;
@@ -306,7 +362,11 @@ final class DocWorkerSupervisor implements AutoCloseable {
                     }
                 }
                 if (active != 0 || !retainedFailures.isEmpty()) {
-                    throw new IOException("Worker shutdown could not confirm cleanup");
+                    var failure = new IOException("Worker shutdown could not confirm cleanup");
+                    for (Job job : retainedFailures) {
+                        if (job.failure != null) { failure.addSuppressed(job.failure); }
+                    }
+                    throw failure;
                 }
             }
         } finally {
@@ -324,31 +384,43 @@ final class DocWorkerSupervisor implements AutoCloseable {
         try {
             var attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             return (directory ? attributes.isDirectory() : attributes.isRegularFile())
-                    && (key == null || key.equals(attributes.fileKey()))
+                    && !attributes.isSymbolicLink() && !attributes.isOther()
+                    && Objects.equals(key, attributes.fileKey())
                     && path.toRealPath().equals(path);
         } catch (IOException e) {
             return false;
         }
     }
 
-    private static boolean remove(Path path, Object key, boolean directory) {
+    private static void requireOwned(Path path, Object key, boolean directory) throws IOException {
+        if (!stillOwned(path, key, directory)) {
+            throw new IOException("DOC staging path changed or is unsafe: " + path);
+        }
+    }
+
+    private static boolean remove(Job job, Path path, Object key, boolean directory) {
         if (path == null) {
             return true;
         }
         try {
-            return stillOwned(path, key, directory) && Files.deleteIfExists(path);
+            if (!stillOwned(path, key, directory) || !Files.deleteIfExists(path)) {
+                throw new IOException("Staging cleanup could not confirm removal: " + path);
+            }
+            return true;
         } catch (IOException e) {
+            job.recordCleanup(e);
             return false;
         }
     }
 
-    private static boolean close(AutoCloseable resource) {
+    private static boolean close(Job job, AutoCloseable resource) {
         try {
             if (resource != null) {
                 resource.close();
             }
             return true;
         } catch (Exception e) {
+            job.recordCleanup(e);
             return false;
         }
     }
@@ -377,7 +449,9 @@ final class DocWorkerSupervisor implements AutoCloseable {
         }
     }
 
-    private static final class Expired extends Exception {}
+    private static final class Expired extends IOException {
+        Expired() { super("DOC request deadline expired"); }
+    }
 
     private static final class Capture {
         final byte[] bytes;
@@ -431,20 +505,26 @@ final class DocWorkerSupervisor implements AutoCloseable {
         long pid = -1;
         int snapshotBytes;
         String inputHash, snapshotHash;
+        Exception failure, cleanupFailure;
+
+        void recordCleanup(Exception cause) {
+            if (cleanupFailure == null) { cleanupFailure = new IOException("Worker cleanup failed", cause); }
+            else { cleanupFailure.addSuppressed(cause); }
+        }
 
         void fail(Frame.Status status) { result = Frame.Result.failed(status); }
 
-        Evidence evidence(Frame.Status status, long started) {
+        Evidence evidence(Frame.Status status, long elapsedNanos) {
             boolean outOverflow = stdout != null && stdout.overflow;
             boolean errOverflow = stderr != null && stderr.overflow;
             String overflow = outOverflow ? errOverflow ? "both" : "stdout" : errOverflow ? "stderr" : "";
             int outCount = stdout == null ? 0 : stdout.count;
             int errCount = stderr == null ? 0 : stderr.count;
-            return new Evidence(status == Frame.Status.OK ? result : Frame.Result.failed(status),
+            return new Evidence(status == result.status() ? result : Frame.Result.failed(status),
                     process != null, exited, exitCode, cleaned, termination, overflow,
                     stderr == null ? "" : new String(stderr.bytes, 0, errCount, StandardCharsets.UTF_8),
-                    stageNanos, System.nanoTime() - started, outCount, errCount, pid, snapshotBytes,
-                    inputHash, snapshotHash);
+                    stageNanos, elapsedNanos, outCount, errCount, pid, snapshotBytes,
+                    inputHash, snapshotHash, failure);
         }
     }
 }

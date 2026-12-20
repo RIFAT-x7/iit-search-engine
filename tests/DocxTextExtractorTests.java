@@ -1,3 +1,7 @@
+import edu.du.iit.spl1.bijoy.BijoyConverter;
+import edu.du.iit.spl1.bijoy.ConversionResult;
+import edu.du.iit.spl1.bijoy.LegacyEncoding;
+import edu.du.iit.spl1.bijoy.VersionedLegacyMapping;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -306,6 +310,38 @@ final class DocxTextExtractorTests {
             byte[] d = goodZip();
             expect(DocumentExtractionException.Reason.INVALID_DOCX, Arrays.copyOf(d, d.length - 1));
             expect(DocumentExtractionException.Reason.INVALID_DOCX, Arrays.copyOf(d, d.length + 1));
+        });
+        run("OPC growth hints accept bounded local zero padding", () -> {
+            for (int padding : List.of(256, 512)) {
+                byte[] extra = growthHint(padding);
+                equal("Readable", extract(withLocalExtra(goodZip(), extra)));
+            }
+        });
+        run("OPC growth hints reject malformed payloads and unsupported placement", () -> {
+            byte[] wrongSignature = growthHint(256);
+            wrongSignature[4] = 0;
+            expect(DocumentExtractionException.Reason.UNSUPPORTED_DOCX, withLocalExtra(goodZip(), wrongSignature));
+            byte[] wrongInitial = growthHint(256);
+            wrongInitial[6] = 1;
+            expect(DocumentExtractionException.Reason.UNSUPPORTED_DOCX, withLocalExtra(goodZip(), wrongInitial));
+            byte[] nonzeroPadding = growthHint(256);
+            nonzeroPadding[8] = 1;
+            expect(DocumentExtractionException.Reason.UNSUPPORTED_DOCX, withLocalExtra(goodZip(), nonzeroPadding));
+            expect(DocumentExtractionException.Reason.UNSUPPORTED_DOCX, withLocalExtra(goodZip(), growthHint(513)));
+            byte[] shortPayload = {0x20, (byte) 0xa2, 2, 0, 0x28, (byte) 0xa0};
+            expect(DocumentExtractionException.Reason.UNSUPPORTED_DOCX, withLocalExtra(goodZip(), shortPayload));
+            byte[] duplicate = new byte[2 * growthHint(256).length];
+            System.arraycopy(growthHint(256), 0, duplicate, 0, growthHint(256).length);
+            System.arraycopy(growthHint(256), 0, duplicate, growthHint(256).length, growthHint(256).length);
+            expect(DocumentExtractionException.Reason.UNSUPPORTED_DOCX, withLocalExtra(goodZip(), duplicate));
+            byte[] truncated = growthHint(256);
+            truncated[2] = (byte) 0xff;
+            truncated[3] = (byte) 0xff;
+            expect(DocumentExtractionException.Reason.INVALID_DOCX, withLocalExtra(goodZip(), truncated));
+            expect(DocumentExtractionException.Reason.UNSUPPORTED_DOCX, zipWithExtraInBothHeaders(growthHint(256)));
+            byte[] unknown = growthHint(256);
+            unknown[0] = 0x21;
+            expect(DocumentExtractionException.Reason.UNSUPPORTED_DOCX, withLocalExtra(goodZip(), unknown));
         });
         run("All mandatory package parts are required", () -> {
             for (String name : List.of(CT, ROOT, MAIN)) {
@@ -618,8 +654,162 @@ final class DocxTextExtractorTests {
             equal(before, names(temp));
         });
 
+        fontAwareChecks();
         System.out.printf("DOCX extraction: total passed: %d; total failed: %d; total skipped: 0%n", passed, failed);
         if (failed != 0) { System.exit(1); }
+    }
+
+    private static final String LEGACY_FONT = "<w:rFonts w:ascii=\"SutonnyMJ\" w:hAnsi=\"SutonnyMJ\"/>";
+    private static final String OTHER_FONT = "<w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/>";
+
+    private static void fontAwareChecks() {
+        run("DOCX document-bound discovery and explicit selection", () -> {
+            byte[] original = zip(fixture("<w:p>" + fontRun(LEGACY_FONT, "Avwg")
+                    + fontRun(OTHER_FONT, " English ") + fontRun(LEGACY_FONT, "Kjg") + "</w:p>").parts);
+            var found = DocxBijoySelection.discover(original);
+            equal(List.of("Avwg", "Kjg"), found.groups());
+            var selection = new DocxBijoySelection.Selection(found.binding(), DocxBijoySelection.CONVERTER_VERSION,
+                    List.of(0));
+            equal("\u0986\u09ae\u09bf English Kjg", DocxBijoySelection.extract(original, selection));
+            byte[] changed = zip(fixture("<w:p>" + fontRun(LEGACY_FONT, "Kjg") + "</w:p>").parts);
+            try { DocxBijoySelection.extract(changed, selection); throw new AssertionError("Expected stale binding"); }
+            catch (IllegalArgumentException expected) { }
+            try { new DocxBijoySelection.Selection(found.binding(), "other", List.of(0)); throw new AssertionError(); }
+            catch (IllegalArgumentException expected) { }
+            try { new DocxBijoySelection.Selection(found.binding(), DocxBijoySelection.CONVERTER_VERSION, List.of(0, 0)); throw new AssertionError(); }
+            catch (IllegalArgumentException expected) { }
+            try { DocxBijoySelection.extract(original,
+                    new DocxBijoySelection.Selection(found.binding(), DocxBijoySelection.CONVERTER_VERSION, List.of(2))); throw new AssertionError(); }
+            catch (IllegalArgumentException expected) { }
+        });
+        run("Font aware: actual Bijoy converter with explicit selected split runs", () -> {
+            var f = fixture("<w:p>" + fontRun(LEGACY_FONT, "Av") + fontRun(LEGACY_FONT + "<w:b/>", "wg")
+                    + fontRun(OTHER_FONT, " English ") + fontRun(OTHER_FONT, "\u09ac\u09be\u0982\u09b2\u09be")
+                    + fontRun(LEGACY_FONT, " Kjg") + "</w:p>");
+            byte[] archive = zip(f.parts);
+            byte[] original = archive.clone();
+            equal("Avwg English \u09ac\u09be\u0982\u09b2\u09be Kjg", extract(archive));
+            equal("\u0986\u09ae\u09bf English \u09ac\u09be\u0982\u09b2\u09be \u0995\u09b2\u09ae",
+                    DocxTextExtractor.extract(archive, DocxTextExtractor.LegacyConversion.bijoy2000(s -> true)));
+            equal("Avwg English \u09ac\u09be\u0982\u09b2\u09be Kjg",
+                    DocxTextExtractor.extract(archive, DocxTextExtractor.LegacyConversion.bijoy2000(s -> false)));
+            check(Arrays.equals(original, archive), "Caller byte array changed");
+        });
+        run("Font aware: actual converter rejects unsupported selected glyph", () -> {
+            byte[] archive = zip(fixture("<w:p>" + fontRun(LEGACY_FONT, "Avwg\u00b6\u263a") + "</w:p>").parts);
+            expectConversion(DocumentExtractionException.Reason.DOCX_CONVERSION_FAILURE, archive,
+                    DocxTextExtractor.LegacyConversion.bijoy2000(s -> true));
+        });
+        run("Font aware: default, explicit selection, split runs and mixed text", () -> {
+            String bangla = "\u09AC\u09BE\u0982\u09B2\u09BE";
+            var archive = zip(fixture("<w:p>" + fontRun(LEGACY_FONT, "a")
+                    + fontRun(LEGACY_FONT + "<w:b/>", "b") + fontRun(OTHER_FONT, "English")
+                    + fontRun(LEGACY_FONT, bangla) + fontRun(LEGACY_FONT, "English") + "</w:p>").parts);
+            var original = archive.clone();
+            var calls = new java.util.ArrayList<String>();
+            equal("abEnglish" + bangla + "English", extract(archive));
+            equal("[ab]English" + bangla + "English", DocxTextExtractor.extract(archive,
+                    synthetic(calls, "ab"::equals)));
+            equal(List.of("ab"), calls);
+            check(Arrays.equals(original, archive), "Caller byte array changed");
+        });
+        run("Font aware: paragraph and character inheritance with direct override", () -> {
+            var f = fixture("<w:p><w:pPr><w:pStyle w:val=\"Child\"/></w:pPr>" + t("a")
+                    + fontRun(OTHER_FONT, "English")
+                    + fontRun("<w:rStyle w:val=\"LegacyChild\"/>", "b") + "</w:p>"
+                    + "<w:p>" + fontRun("<w:rStyle w:val=\"LegacyChild\"/>", "c")
+                    + fontRun("<w:rStyle w:val=\"Hidden\"/>" + LEGACY_FONT, "Inherited") + "</w:p>");
+            addStyles(f, style("paragraph", "Base", "", LEGACY_FONT)
+                    + style("paragraph", "Child", "Base", "")
+                    + style("character", "LegacyBase", "", LEGACY_FONT)
+                    + style("character", "LegacyChild", "LegacyBase", "")
+                    + style("character", "Hidden", "LegacyBase", "<w:vanish/>"));
+            equal("[a]English[b]\n[c]Inherited", DocxTextExtractor.extract(zip(f.parts),
+                    synthetic(new java.util.ArrayList<>(), s -> true)));
+        });
+        run("Font aware: defaults and unresolved theme and style boundaries", () -> {
+            var f = fixture("<w:p>" + t("a") + fontRun("<w:rStyle w:val=\"Missing\"/>" + LEGACY_FONT, "b")
+                    + fontRun("<w:rFonts w:ascii=\"SutonnyMJ\" w:asciiTheme=\"minorHAnsi\"/>", "c")
+                    + fontRun("<w:rStyle w:val=\"Cycle\"/>" + LEGACY_FONT, "d") + t("e") + "</w:p>");
+            addStyles(f, "<w:docDefaults><w:rPrDefault><w:rPr>" + LEGACY_FONT
+                    + "</w:rPr></w:rPrDefault></w:docDefaults>" + style("character", "Cycle", "Cycle", ""));
+            equal("[a]bcd[e]", DocxTextExtractor.extract(zip(f.parts),
+                    synthetic(new java.util.ArrayList<>(), s -> true)));
+        });
+        run("Font aware: paragraphs, cells, hidden runs, fields and excluded siblings break groups", () -> {
+            String a = fontRun(LEGACY_FONT, "a");
+            String b = fontRun(LEGACY_FONT, "b");
+            var f = fixture("<w:p>" + a + fontRun(LEGACY_FONT + "<w:vanish/>", "hidden") + b
+                    + "<w:ins w:id=\"1\">" + a + "</w:ins>" + a
+                    + field("begin") + field("separate") + a + field("end") + b + "</w:p>"
+                    + "<w:p>" + a + "</w:p>" + table(row(cell("<w:p>" + a + "</w:p>"),
+                    cell("<w:p>" + b + "</w:p>"))));
+            var calls = new java.util.ArrayList<String>();
+            equal("[a][b][a][b]\n[a]\n[a]\t[b]", DocxTextExtractor.extract(zip(f.parts), synthetic(calls, s -> true)));
+            equal(List.of("a", "b", "a", "b", "a", "a", "b"), calls);
+        });
+        run("Font aware: malformed fields do not invoke conversion", () -> {
+            var archive = zip(fixture("<w:p>" + fontRun(LEGACY_FONT, "a") + field("begin") + "</w:p>").parts);
+            var calls = new java.util.ArrayList<String>();
+            expectConversion(DocumentExtractionException.Reason.INVALID_DOCX, archive, synthetic(calls, s -> true));
+            equal(List.of(), calls);
+        });
+        run("Font aware: ambiguous font metadata and incompatible eligible fonts", () -> {
+            var archive = zip(fixture("<w:p>" + fontRun(LEGACY_FONT, "a")
+                    + fontRun("<w:rFonts w:ascii=\"SutonnyMJ\"/>", "b")
+                    + fontRun(LEGACY_FONT + OTHER_FONT, "c") + "</w:p>").parts);
+            equal("[a][b]c", DocxTextExtractor.extract(archive, synthetic(new java.util.ArrayList<>(), s -> true)));
+        });
+        run("Font aware: unresolved mapping output is rejected", () -> {
+            var archive = zip(fixture("<w:p>" + fontRun(LEGACY_FONT, "a") + "</w:p>").parts);
+            for (var kind : List.of(VersionedLegacyMapping.Kind.UNKNOWN, VersionedLegacyMapping.Kind.UNSUPPORTED)) {
+                var conversion = new DocxTextExtractor.LegacyConversion(LegacyEncoding.BIJOY_52,
+                        (text, from, to, variant) -> new ConversionResult(text, "synthetic",
+                                List.of(new ConversionResult.Issue(from, to, kind))), s -> true);
+                expectConversion(DocumentExtractionException.Reason.DOCX_CONVERSION_FAILURE, archive, conversion);
+            }
+            for (BijoyConverter converter : List.<BijoyConverter>of(
+                    (text, from, to, variant) -> new ConversionResult("\uD800", "synthetic", List.of()),
+                    (text, from, to, variant) -> { throw new IllegalArgumentException("Unsupported variant"); })) {
+                expectConversion(DocumentExtractionException.Reason.DOCX_CONVERSION_FAILURE, archive,
+                        new DocxTextExtractor.LegacyConversion(LegacyEncoding.BIJOY_52, converter, s -> true));
+            }
+        });
+    }
+
+    private static DocxTextExtractor.LegacyConversion synthetic(List<String> calls,
+            java.util.function.Predicate<String> select) {
+        return new DocxTextExtractor.LegacyConversion(LegacyEncoding.BIJOY_52, (text, from, to, variant) -> {
+            equal(LegacyEncoding.BIJOY_52, variant);
+            equal(text, text.substring(from, to));
+            calls.add(text);
+            return new ConversionResult("[" + text + "]", "synthetic", List.of());
+        }, select);
+    }
+
+    private static String fontRun(String properties, String text) {
+        return "<w:r><w:rPr>" + properties + "</w:rPr><w:t>" + text + "</w:t></w:r>";
+    }
+
+    private static String style(String type, String id, String base, String properties) {
+        return "<w:style w:type=\"" + type + "\" w:styleId=\"" + id + "\">"
+                + (base.isEmpty() ? "" : "<w:basedOn w:val=\"" + base + "\"/>")
+                + "<w:rPr>" + properties + "</w:rPr></w:style>";
+    }
+
+    private static void addStyles(Fixture f, String styles) {
+        f.wordPart("word/styles.xml", "styles", word("styles", styles));
+        f.relations(rel("style", R + "styles", "styles.xml", null));
+    }
+
+    private static void expectConversion(DocumentExtractionException.Reason reason, byte[] input,
+            DocxTextExtractor.LegacyConversion conversion) throws Exception {
+        try {
+            DocxTextExtractor.extract(input, conversion);
+            throw new AssertionError("Expected " + reason);
+        } catch (DocumentExtractionException failure) {
+            equal(reason, failure.reason());
+        }
     }
 
     private static void run(String name, Check check) {
@@ -662,7 +852,58 @@ final class DocxTextExtractorTests {
         return zip(fixture(p(text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))).parts);
     }
 
+    static byte[] bijoyManagedFixture(String legacyText) throws IOException {
+        return zip(fixture("<w:p>" + fontRun(LEGACY_FONT, legacyText)
+                + fontRun(OTHER_FONT, " English বাংলা") + "</w:p>").parts);
+    }
+
     private static byte[] goodZip() throws Exception { return zip(fixture(p("Readable")).parts); }
+    private static byte[] growthHint(int padding) {
+        byte[] extra = new byte[padding + 8];
+        ByteBuffer b = ByteBuffer.wrap(extra).order(ByteOrder.LITTLE_ENDIAN);
+        b.putShort((short) 0xa220).putShort((short) (padding + 4))
+                .putShort((short) 0xa028).putShort((short) padding);
+        return extra;
+    }
+
+    private static byte[] withLocalExtra(byte[] original, byte[] extra) {
+        ByteBuffer old = ByteBuffer.wrap(original).order(ByteOrder.LITTLE_ENDIAN);
+        int end = original.length - 22;
+        int central = old.getInt(end + 16);
+        int firstExtra = 30 + Short.toUnsignedInt(old.getShort(26));
+        if (old.getShort(28) != 0) { throw new AssertionError("Fixture has an existing local extra"); }
+        byte[] result = new byte[original.length + extra.length];
+        System.arraycopy(original, 0, result, 0, firstExtra);
+        System.arraycopy(extra, 0, result, firstExtra, extra.length);
+        System.arraycopy(original, firstExtra, result, firstExtra + extra.length, original.length - firstExtra);
+        ByteBuffer changed = ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN);
+        changed.putShort(28, (short) extra.length);
+        changed.putInt(end + extra.length + 16, central + extra.length);
+        int offset = central + extra.length;
+        while (offset < end + extra.length) {
+            int local = changed.getInt(offset + 42);
+            if (local != 0) { changed.putInt(offset + 42, local + extra.length); }
+            offset += 46 + Short.toUnsignedInt(changed.getShort(offset + 28))
+                    + Short.toUnsignedInt(changed.getShort(offset + 30))
+                    + Short.toUnsignedInt(changed.getShort(offset + 32));
+        }
+        return result;
+    }
+
+    private static byte[] zipWithExtraInBothHeaders(byte[] extra) throws IOException {
+        var output = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
+            for (var part : fixture(p("Readable")).parts.entrySet()) {
+                var entry = new ZipEntry(part.getKey());
+                entry.setTimeLocal(java.time.LocalDateTime.of(2025, 1, 1, 0, 0));
+                if (part.getKey().equals(CT)) { entry.setExtra(extra); }
+                zip.putNextEntry(entry);
+                zip.write(part.getValue());
+                zip.closeEntry();
+            }
+        }
+        return output.toByteArray();
+    }
     private static byte[] bytes(String text) { return text.getBytes(StandardCharsets.UTF_8); }
     private static String string(byte[] text) { return new String(text, StandardCharsets.UTF_8); }
     private static String t(String text) { return "<w:r><w:t xml:space=\"preserve\">" + text + "</w:t></w:r>"; }

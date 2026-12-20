@@ -65,6 +65,10 @@ assistance and should be read alongside the source code.
     Original bytes and canonical text, PDFBox and POI, mixed storage,
     retrieval algorithms, HTTP/browser traces, complexity and 35 viva questions.
 
+18. [Phase 7C: Bijoy document ingestion](06-phase7c-bijoy-ingestion.md) —
+    Explicit conversion, isolated DOC extraction, managed recovery, evidence,
+    security boundaries and questions for practice.
+
 **Current Phase 6F record:** 975 fresh offline application passes, zero failures
 and three Windows symlink skips. The student separately reports 17 successful
 headed Edge checks. The [final runbook](../docs/PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md)

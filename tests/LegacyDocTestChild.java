@@ -3,6 +3,7 @@ import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
 final class LegacyDocTestChild {
@@ -24,24 +25,30 @@ final class LegacyDocTestChild {
     }
 
     private static String temporaryFileRoundTrip() throws IOException {
+        System.err.println("path-probe: started");
         Path work = Path.of("").toRealPath();
         Path expected = work.resolve("tmp");
         Path configured = Path.of(System.getProperty("java.io.tmpdir")).toRealPath();
         Path fromEnvironment = Path.of(System.getenv("TEMP")).toRealPath();
         if (!configured.equals(expected) || !fromEnvironment.equals(expected) ||
-                !Path.of(System.getenv("TMP")).toRealPath().equals(expected)) {
+                !Path.of(System.getenv("TMP")).toRealPath().equals(expected) ||
+                !Path.of(System.getenv("TMPDIR")).toRealPath().equals(expected)) {
             throw new IOException("Temporary directory did not resolve inside the job");
         }
 
+        System.err.println("path-probe: configured paths verified");
         Path temporary = Files.createTempFile("probe-", ".txt");
         try {
-            if (!temporary.toRealPath().getParent().equals(expected) || !expected.toString().contains(BANGLA)) {
+            if (!temporary.toRealPath().getParent().equals(expected) || !expected.toString().contains(BANGLA)
+                    || !Files.isRegularFile(temporary, LinkOption.NOFOLLOW_LINKS)
+                    || !Files.getOwner(temporary, LinkOption.NOFOLLOW_LINKS).equals(Files.getOwner(expected))) {
                 throw new IOException("Temporary file did not reach the Unicode stage");
             }
             Files.writeString(temporary, BANGLA + " \uD83D\uDE42");
             return Files.readString(temporary);
         } finally {
             Files.delete(temporary);
+            System.err.println("path-probe: temporary file removed");
         }
     }
 }

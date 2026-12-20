@@ -556,6 +556,9 @@ public class ManagedDocumentTests {
             var before = fingerprint(f.engine());
             Path nested = Files.createDirectory(f.root.resolve("nested.txt"));
             expect(IOException.class, f.store::reload);
+            expect(IOException.class, () -> f.store.add("new.txt", utf8("fresh")));
+            check(!Files.exists(f.root.resolve("new.txt")) && Files.isDirectory(nested),
+                    "Unsafe visible entry allowed a mutation");
             Files.delete(nested);
             Files.write(f.root.resolve("private.md"), utf8("secret"));
             expect(IOException.class, f.store::reload);
@@ -571,6 +574,11 @@ public class ManagedDocumentTests {
             Files.write(f.root.resolve("private.md"), utf8("secret"));
             expect(IOException.class, () -> { try (DocumentStore unused = new DocumentStore(f.root)) { throw new AssertionError("Unsafe collection opened"); } });
             check(!Files.exists(f.root.resolve(".iit-store")), "Rejected collection changed");
+        }
+        try (Fixture f = new Fixture(false, 128)) {
+            Files.write(f.root, utf8("sentinel"));
+            expect(IOException.class, () -> { try (DocumentStore unused = new DocumentStore(f.root)) { throw new AssertionError("Regular file accepted as collection root"); } });
+            equal(utf8("sentinel"), Files.readAllBytes(f.root));
         }
     }
 

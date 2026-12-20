@@ -351,7 +351,10 @@ final class MixedManagedDocumentTests {
             expect(NoSuchFileException.class, () -> store.delete("cafe\u0301.docx"));
             Files.createDirectory(f.root.resolve("unsafe.pdf"));
             expect(IOException.class, store::reload);
-            check(store.listDocumentNames().equals(List.of("caf\u00e9.DoCx")), "Unsafe entry published");
+            expect(IOException.class, () -> store.add("safe.txt", utf8("safe")));
+            check(store.listDocumentNames().equals(List.of("caf\u00e9.DoCx"))
+                    && !Files.exists(f.root.resolve("safe.txt")) && Files.isDirectory(f.root.resolve("unsafe.pdf")),
+                    "Unsafe entry changed published or stored originals");
         }
     }
 

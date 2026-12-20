@@ -17,16 +17,20 @@ public final class Frame {
     public static final int MAX_UNITS = 200_000;
     public static final int MAX_PAYLOAD = 600_000;
     public static final int MAX_STDERR = 16_384;
+    public static final int MAX_DISCOVERY = 4096;
 
     public enum Status {
         OK(0), INPUT_LIMIT(1), INVALID_INPUT(2), PARSER_FAILURE(3), OUTPUT_LIMIT(4),
-        CLEANUP_FAILURE(5), PROTOCOL_FAILURE(-1), CHILD_PROCESS_FAILURE(-1), TIMEOUT(-1);
+        CLEANUP_FAILURE(5), INVALID_OPTIONS(6), INVALID_SELECTION(7), DISCOVERED(8),
+        CONVERSION_FAILURE(9), PROTOCOL_FAILURE(-1), CHILD_PROCESS_FAILURE(-1), TIMEOUT(-1);
 
         final int wireCode;
 
         Status(int wireCode) {
             this.wireCode = wireCode;
         }
+
+        boolean hasPayload() { return this == OK || this == DISCOVERED; }
     }
 
     public record Result(Status status, String text) {
@@ -46,7 +50,8 @@ public final class Frame {
 
     public static void write(OutputStream output, Status status, byte[] payload) throws IOException {
         if (status.wireCode < 0 || payload.length > MAX_PAYLOAD
-                || (status == Status.OK ? payload.length == 0 : payload.length != 0)) {
+                || status == Status.DISCOVERED && payload.length > MAX_DISCOVERY
+                || (status.hasPayload() ? payload.length == 0 : payload.length != 0)) {
             throw new IllegalArgumentException("Invalid outgoing record");
         }
         DataOutputStream data = new DataOutputStream(output);
@@ -75,10 +80,10 @@ public final class Frame {
             if (status.wireCode != code) {
                 continue;
             }
-            if (status != Status.OK) {
+            if (!status.hasPayload()) {
                 return Result.failed(length == 0 ? status : Status.PROTOCOL_FAILURE);
             }
-            if (length == 0) {
+            if (length == 0 || status == Status.DISCOVERED && length > MAX_DISCOVERY) {
                 return Result.failed(Status.PROTOCOL_FAILURE);
             }
             try {
@@ -86,7 +91,7 @@ public final class Frame {
                         .onMalformedInput(CodingErrorAction.REPORT)
                         .onUnmappableCharacter(CodingErrorAction.REPORT).decode(record).toString();
                 return text.length() <= MAX_UNITS
-                        ? new Result(Status.OK, text) : Result.failed(Status.OUTPUT_LIMIT);
+                        ? new Result(status, text) : Result.failed(Status.OUTPUT_LIMIT);
             } catch (CharacterCodingException e) {
                 return Result.failed(Status.PROTOCOL_FAILURE);
             }

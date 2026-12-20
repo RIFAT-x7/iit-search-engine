@@ -1,12 +1,17 @@
 package edu.du.iit.spl1.docworker;
 
+import edu.du.iit.spl1.docworker.protocol.BijoyRequest;
+import edu.du.iit.spl1.docworker.protocol.Frame;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import org.apache.poi.hwpf.HWPFDocument;
 import org.apache.poi.hwpf.model.PAPX;
 import org.apache.poi.hwpf.sprm.TableSprmUncompressor;
+import org.apache.poi.hwpf.sprm.SprmBuffer;
+import org.apache.poi.hwpf.sprm.SprmOperation;
 import org.apache.poi.hwpf.usermodel.CharacterRun;
 import org.apache.poi.hwpf.usermodel.Paragraph;
 import org.apache.poi.hwpf.usermodel.Range;
@@ -18,6 +23,21 @@ final class DocText {
     }
 
     static String extract(HWPFDocument doc, DocAdmission.Fib fib) throws IOException, DocAdmission.Rejected {
+        return extract(doc, fib, null);
+    }
+
+    static String extract(HWPFDocument doc, DocAdmission.Fib fib, LogicalDoc.LegacyConversion conversion)
+            throws IOException, DocAdmission.Rejected {
+        return render(doc, fib, conversion, false).finish();
+    }
+
+    static Frame.Result extract(HWPFDocument doc, DocAdmission.Fib fib, BijoyRequest request, byte[] digest)
+            throws IOException, DocAdmission.Rejected {
+        return render(doc, fib, null, true).finish(request, digest);
+    }
+
+    private static LogicalDoc.Renderer render(HWPFDocument doc, DocAdmission.Fib fib,
+            LogicalDoc.LegacyConversion conversion, boolean protocol) throws IOException, DocAdmission.Rejected {
         WordProfile.checkStoriesAndPieces(doc, fib.mainUnits());
         Range main = doc.getRange();
         String raw = main.text();
@@ -25,10 +45,10 @@ final class DocText {
                 && raw.length() == fib.mainUnits() && raw.endsWith("\r"), "main-story-coverage");
         var paragraphs = paragraphs(doc, main);
         var footnotes = WordProfile.footnotes(doc, raw.length());
-        var runs = runs(doc, main, footnotes);
+        var runs = runs(doc, main, footnotes, protocol || conversion != null);
         var fields = WordProfile.fields(doc);
         var logical = new LogicalDoc(raw, runs, WordProfile.fieldMarkers(doc, raw.length()), fields, footnotes);
-        var renderer = logical.renderer();
+        var renderer = protocol ? logical.protocolRenderer() : logical.renderer(conversion);
         int tables = 0;
         for (int i = 0; i < paragraphs.size();) {
             var p = paragraphs.get(i);
@@ -40,11 +60,10 @@ final class DocText {
                 i++;
             }
         }
-        String canonical = renderer.finish();
         DocAdmission.log("accepted-model mainUnits=" + raw.length() + " paragraphs=" + paragraphs.size()
                 + " runs=" + runs.size() + " tables=" + tables + " fields=" + fields.size()
                 + " footnoteAnchors=" + footnotes.size());
-        return canonical;
+        return renderer;
     }
 
     private static List<Para> paragraphs(HWPFDocument doc, Range main) throws DocAdmission.Rejected {
@@ -70,7 +89,7 @@ final class DocText {
         return result;
     }
 
-    private static List<LogicalDoc.Run> runs(HWPFDocument doc, Range main, Set<Integer> notes)
+    private static List<LogicalDoc.Run> runs(HWPFDocument doc, Range main, Set<Integer> notes, boolean retainFonts)
             throws DocAdmission.Rejected {
         var style = doc.getStyleSheet().getCharacterStyle(0);
         DocAdmission.require(style != null && !style.isFVanish() && !style.isFFldVanish()
@@ -94,10 +113,38 @@ final class DocText {
                     | (r.isMarkedInserted() ? LogicalDoc.INSERTED : 0)
                     | (r.isMarkedDeleted() ? LogicalDoc.DELETED : 0)
                     | (r.isSpecialCharacter() ? LogicalDoc.SPECIAL : 0);
-            result.add(new LogicalDoc.Run(r.getStartOffset(), r.getEndOffset(), flags));
+            var font = retainFonts && flags == 0 ? directFonts(doc, grp) : null;
+            result.add(new LogicalDoc.Run(r.getStartOffset(), r.getEndOffset(), flags, font));
         }
         DocAdmission.require(result.size() == main.numCharacterRuns(), "incomplete-character-run-list");
         return result;
+    }
+
+    private static LogicalDoc.RunFont directFonts(HWPFDocument doc, SprmBuffer properties) {
+        var table = doc.getFontTable();
+        if (table == null) { return null; }
+        var fonts = table.getFontNames();
+        if (fonts == null) { return null; }
+        return new LogicalDoc.RunFont(
+                directFont(properties, CharacterRun.SPRM_RGFTCASCII, fonts),
+                directFont(properties, CharacterRun.SPRM_RGFTCNOTFAREAST, fonts));
+    }
+
+    private static String directFont(SprmBuffer properties, short opcode, org.apache.poi.hwpf.model.Ffn[] fonts) {
+        int operation = SprmOperation.getOperationFromOpcode(opcode);
+        int index = -1;
+        boolean seen = false;
+        var iterator = properties.iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            if (entry.getType() != SprmOperation.TYPE_CHP || entry.getOperation() != operation) { continue; }
+            if (seen) { return null; }
+            seen = true;
+            index = entry.getOperand();
+        }
+        if (index < 0 || index >= fonts.length || fonts[index] == null) { return null; }
+        String name = fonts[index].getMainFontName();
+        return name == null ? null : name.strip().toLowerCase(Locale.ROOT);
     }
 
     private static int table(Range main, List<Para> paragraphs, int index, LogicalDoc.Renderer renderer)

@@ -1,3 +1,6 @@
+import edu.du.iit.spl1.bijoy.BijoyConverter;
+import edu.du.iit.spl1.bijoy.LegacyEncoding;
+import edu.du.iit.spl1.bijoy.SutonnyMjConverter;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -18,7 +21,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
@@ -74,6 +79,23 @@ final class DocxTextExtractor {
     private DocxTextExtractor() { }
 
     static String extract(byte[] originalBytes) throws DocumentExtractionException {
+        return extract(originalBytes, null);
+    }
+
+    /** Selects whole eligible groups. Font identification alone never opts a group in. */
+    record LegacyConversion(LegacyEncoding variant, BijoyConverter converter, Predicate<String> select) {
+        LegacyConversion {
+            Objects.requireNonNull(variant);
+            Objects.requireNonNull(converter);
+            Objects.requireNonNull(select);
+        }
+
+        static LegacyConversion bijoy2000(Predicate<String> select) {
+            return new LegacyConversion(LegacyEncoding.BIJOY_2000, new SutonnyMjConverter(), select);
+        }
+    }
+
+    static String extract(byte[] originalBytes, LegacyConversion conversion) throws DocumentExtractionException {
         require(originalBytes != null && originalBytes.length != 0,
                 DocumentExtractionException.Reason.INVALID_DOCX);
         require(originalBytes.length <= MAX_INPUT, DocumentExtractionException.Reason.DOCX_INPUT_LIMIT);
@@ -84,7 +106,7 @@ final class DocxTextExtractor {
                  var zip = ZipFile.builder().setSeekableByteChannel(channel).setUseUnicodeExtraFields(false).get()) {
                 verifyZipView(zip, members);
                 int mainFieldMarkers = validatePackage(inflate(snapshot, members));
-                return extractPackage(zip, mainFieldMarkers);
+                return extractPackage(zip, mainFieldMarkers, conversion);
             }
         } catch (DocumentExtractionException e) {
             // Resource closures can attach library exceptions to the original failure.
@@ -96,17 +118,18 @@ final class DocxTextExtractor {
         }
     }
 
-    private static String extractPackage(ZipFile zip, int mainFieldMarkers) throws DocumentExtractionException {
+    private static String extractPackage(ZipFile zip, int mainFieldMarkers, LegacyConversion conversion)
+            throws DocumentExtractionException {
         try (var source = new GuardedSource(zip);
              OPCPackage pkg = OPCPackage.open(source);
              XWPFDocument document = new XWPFDocument(pkg)) {
             var body = document.getDocument().getBody();
             var boundaries = mainFieldMarkers == 0 ? null : new FieldBoundaries(body);
-            var text = new BodyText(boundaries);
+            var text = new BodyText(boundaries, conversion == null ? null : new DocxRunFont(document.getStyles()));
             text.blocks(document.getBodyElements());
             invalid(text.fields.isEmpty());
             if (boundaries != null) { boundaries.validate(document.getDocument(), mainFieldMarkers); }
-            String result = text.output.finish();
+            String result = text.finish(conversion);
             require(result.codePoints().anyMatch(DocxTextExtractor::meaningful),
                     DocumentExtractionException.Reason.DOCX_NO_MEANINGFUL_TEXT);
             require(new TextProcessor().tokenize(result).size() <= MAX_TOKENS,
@@ -200,7 +223,7 @@ final class DocxTextExtractor {
             String name = new String(bytes, offset + 46, nameLength, StandardCharsets.US_ASCII);
             invalid(name.equals(TYPES_FILE) || validPath(name));
             invalid(names.add(name.toLowerCase(Locale.ROOT)));
-            validateExtras(zip, offset + 46 + nameLength, extraLength);
+            validateExtras(zip, offset + 46 + nameLength, extraLength, false);
 
             long crc = u32(zip, offset + 16);
             long compressed = u32(zip, offset + 20);
@@ -216,7 +239,7 @@ final class DocxTextExtractor {
             int data = header + 30 + nameLength + localExtra;
             invalid(data + compressed <= central && Arrays.equals(bytes, header + 30, header + 30 + nameLength,
                     bytes, offset + 46, offset + 46 + nameLength));
-            validateExtras(zip, header + 30 + nameLength, localExtra);
+            validateExtras(zip, header + 30 + nameLength, localExtra, true);
             boolean descriptor = (flags & 8) != 0;
             invalid(corresponds(zip, header + 14, crc, compressed, size)
                     || descriptor && corresponds(zip, header + 14, 0, 0, 0));
@@ -242,16 +265,25 @@ final class DocxTextExtractor {
         return members;
     }
 
-    private static void validateExtras(ByteBuffer archive, int start, int length) throws DocumentExtractionException {
+    private static void validateExtras(ByteBuffer archive, int start, int length, boolean local)
+            throws DocumentExtractionException {
         int end = start + length;
         var seen = new HashSet<Integer>();
         while (start < end) {
             invalid(start <= end - 4);
             int tag = u16(archive, start);
             int size = u16(archive, start + 2);
-            unsupported((tag == 0x5455 || tag == 0x000a) && seen.add(tag)); // Timestamp-only extras.
+            invalid(size <= end - start - 4);
+            unsupported((tag == 0x5455 || tag == 0x000a || local && tag == 0xa220) && seen.add(tag));
+            if (tag == 0xa220) {
+                // Support the zero-filled 256- and 512-byte OPC growth hints in the acceptance corpus.
+                unsupported((size == 260 || size == 516) && u16(archive, start + 4) == 0xa028
+                        && u16(archive, start + 6) == size - 4);
+                for (int i = start + 8; i < start + 4 + size; i++) {
+                    unsupported(archive.get(i) == 0);
+                }
+            }
             start += 4 + size;
-            invalid(start <= end);
         }
     }
 
@@ -695,42 +727,101 @@ final class DocxTextExtractor {
         private final FieldState fields = new FieldState();
         private final char[] textChunk = new char[1024];
         private final FieldBoundaries boundaries;
+        private final DocxRunFont fonts;
+        private final List<Fragment> fragments;
+        private final StringBuilder group = new StringBuilder();
+        private DocxRunFont.Font groupFont;
 
-        BodyText(FieldBoundaries boundaries) { this.boundaries = boundaries; }
+        private record Fragment(String text, boolean candidate, boolean separator) { }
+
+        BodyText(FieldBoundaries boundaries, DocxRunFont fonts) {
+            this.boundaries = boundaries;
+            this.fonts = fonts;
+            fragments = fonts == null ? null : new ArrayList<>();
+        }
+
+        private void endGroup() {
+            if (group.isEmpty()) { return; }
+            fragments.add(new Fragment(group.toString(), true, false));
+            group.setLength(0);
+            groupFont = null;
+        }
+
+        private void separator(char value) throws DocumentExtractionException {
+            endGroup();
+            output.separator(value);
+            if (fragments != null) { fragments.add(new Fragment(String.valueOf(value), false, true)); }
+        }
+
+        String finish(LegacyConversion conversion) throws DocumentExtractionException {
+            String original = output.finish();
+            if (conversion == null) { return original; }
+            endGroup();
+            var converted = new CanonicalText();
+            for (Fragment fragment : fragments) {
+                if (fragment.separator()) {
+                    converted.separator(fragment.text().charAt(0));
+                } else {
+                    String text = fragment.text();
+                    if (fragment.candidate()) { text = convertSelected(conversion, text); }
+                    converted.write(text);
+                }
+            }
+            return converted.finish();
+        }
+
+        private static String convertSelected(LegacyConversion conversion, String text)
+                throws DocumentExtractionException {
+            var reason = DocumentExtractionException.Reason.DOCX_CONVERSION_FAILURE;
+            try {
+                if (!conversion.select().test(text)) { return text; }
+                var result = conversion.converter().convert(text, 0, text.length(), conversion.variant());
+                require(result != null && result.issues().isEmpty() && !result.mappingVersion().isBlank(), reason);
+                require(result.text().codePoints().noneMatch(cp -> cp == 0 || cp >= 0xd800 && cp <= 0xdfff), reason);
+                return result.text();
+            } catch (RuntimeException failure) {
+                throw failure(reason);
+            }
+        }
 
         private void include(XmlObject node) {
             if (boundaries != null) { boundaries.include(node); }
         }
 
         void blocks(List<IBodyElement> blocks) throws DocumentExtractionException {
+            blocks(blocks, false);
+        }
+
+        private void blocks(List<IBodyElement> blocks, boolean tableStyleUncertain) throws DocumentExtractionException {
             boolean first = true;
             for (IBodyElement block : blocks) {
                 if (!(block instanceof XWPFParagraph) && !(block instanceof XWPFTable)) { continue; }
-                if (!first) { output.separator('\n'); }
+                if (!first) { separator('\n'); }
                 first = false;
-                if (block instanceof XWPFParagraph paragraph) { paragraph(paragraph); }
-                else { table((XWPFTable) block); }
+                if (block instanceof XWPFParagraph paragraph) { paragraph(paragraph, tableStyleUncertain); }
+                else { table((XWPFTable) block, tableStyleUncertain); }
             }
         }
 
-        private void table(XWPFTable table) throws DocumentExtractionException {
+        private void table(XWPFTable table, boolean outerStyleUncertain) throws DocumentExtractionException {
             include(table.getCTTbl());
+            boolean uncertain = outerStyleUncertain || fonts != null && fonts.tableStyleUncertain(table.getCTTbl());
             boolean firstRow = true;
             for (var row : table.getRows()) {
                 include(row.getCtRow());
-                if (!firstRow) { output.separator('\n'); }
+                if (!firstRow) { separator('\n'); }
                 firstRow = false;
                 boolean firstCell = true;
                 for (var cell : row.getTableCells()) {
                     include(cell.getCTTc());
-                    if (!firstCell) { output.separator('\t'); }
+                    if (!firstCell) { separator('\t'); }
                     firstCell = false;
-                    blocks(cell.getBodyElements());
+                    blocks(cell.getBodyElements(), uncertain);
                 }
             }
         }
 
-        private void paragraph(XWPFParagraph paragraph) throws DocumentExtractionException {
+        private void paragraph(XWPFParagraph paragraph, boolean tableStyleUncertain) throws DocumentExtractionException {
             include(paragraph.getCTP());
             // XWPF's flattened run list includes fields and revisions. Visit only direct runs
             // and runs directly inside a hyperlink in the paragraph's XMLBeans node.
@@ -738,53 +829,75 @@ final class DocxTextExtractor {
                 if (!cursor.toFirstChild()) { return; }
                 do {
                     if (isWord(cursor, "r")) {
-                        run(cursor);
+                        run(cursor, paragraph.getCTP(), tableStyleUncertain);
                     } else if (isWord(cursor, "hyperlink")) {
+                        endGroup();
                         if (boundaries != null) { include(cursor.getObject()); }
                         try (var link = cursor.newCursor()) {
                             if (link.toFirstChild()) {
-                                do { if (isWord(link, "r")) { run(link); } } while (link.toNextSibling());
+                                do {
+                                    if (isWord(link, "r")) { run(link, paragraph.getCTP(), tableStyleUncertain); }
+                                    else { endGroup(); }
+                                } while (link.toNextSibling());
                             }
                         }
-                    }
+                        endGroup();
+                    } else { endGroup(); }
                 } while (cursor.toNextSibling());
             }
+            endGroup();
         }
 
-        private void run(XmlCursor position) throws DocumentExtractionException {
+        private void run(XmlCursor position, XmlObject paragraph, boolean tableStyleUncertain)
+                throws DocumentExtractionException {
             if (boundaries != null) { include(position.getObject()); }
             try (var cursor = position.newCursor()) {
                 boolean hidden = hidden(cursor);
-                if (!cursor.toFirstChild()) { return; }
+                var font = fonts == null || hidden
+                        ? null : fonts.resolve(paragraph, position, tableStyleUncertain);
+                if (!Objects.equals(groupFont, font)) { endGroup(); }
+                if (!cursor.toFirstChild()) { endGroup(); return; }
                 do {
                     if (FIELD_MARKER.equals(cursor.getName())) {
+                        endGroup();
                         if (boundaries != null) { include(cursor.getObject()); }
                         fields.accept(cursor.getAttributeText(FIELD_TYPE));
                     } else if (!hidden && fields.isEmpty()) {
                         if (isWord(cursor, "t")) {
-                            textLeaf(cursor);
+                            textLeaf(cursor, font);
                         } else if (isWord(cursor, "tab")) {
-                            output.separator('\t');
+                            separator('\t');
                         } else if (isWord(cursor, "br") || isWord(cursor, "cr")) {
-                            output.separator('\n');
-                        }
-                    }
+                            separator('\n');
+                        } else if (!isWord(cursor, "rPr")) { endGroup(); }
+                    } else { endGroup(); }
                 } while (cursor.toNextSibling());
             }
         }
 
-        private void textLeaf(XmlCursor position) throws DocumentExtractionException {
+        private void textLeaf(XmlCursor position, DocxRunFont.Font font) throws DocumentExtractionException {
             try (var leaf = position.newCursor()) {
-                if (leaf.toFirstChild()) { return; } // Do not read unsupported descendants.
+                if (leaf.toFirstChild()) { endGroup(); return; } // Do not read unsupported descendants.
+                var accepted = fragments == null ? null : new StringBuilder();
                 leaf.toNextToken();
                 while (!leaf.isEnd()) {
                     if (leaf.isText()) {
                         int count = leaf.getChars(textChunk, 0, textChunk.length);
                         invalid(count > 0 && leaf.toNextChar(count) == count);
                         for (int i = 0; i < count; i++) { output.write(textChunk[i]); }
+                        if (accepted != null) { accepted.append(textChunk, 0, count); }
                     } else {
                         invalid(!leaf.toNextToken().isNone());
                     }
+                }
+                if (accepted == null || accepted.isEmpty()) { return; }
+                String text = accepted.toString();
+                if (font != null && font.legacyCandidate(text)) {
+                    groupFont = font;
+                    group.append(text);
+                } else {
+                    endGroup();
+                    fragments.add(new Fragment(text, false, false));
                 }
             }
         }

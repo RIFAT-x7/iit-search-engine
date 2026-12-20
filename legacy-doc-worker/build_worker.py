@@ -14,6 +14,11 @@ REPO = WORKER.parent
 MAIN_CLASS = 'edu.du.iit.spl1.docworker.LegacyDocChild'
 JAVA_RELEASE = 'Temurin-25.0.5.1+2'
 PROTOCOL = REPO / 'src/edu/du/iit/spl1/docworker/protocol/Frame.java'
+BIJOY_PROTOCOL = PROTOCOL.with_name('BijoyRequest.java')
+CONVERTER_API = REPO / 'src/edu/du/iit/spl1/bijoy'
+CONVERTER_SOURCES = tuple(CONVERTER_API / (name + '.java') for name in
+                          ('BijoyConverter', 'ConversionResult', 'LegacyEncoding', 'VersionedLegacyMapping',
+                           'RuleBasedBijoyConverter', 'SutonnyMjConverter', 'SutonnyMjTable'))
 WORKER_COORDINATE = 'local:doc-worker:1'
 ENV = {name: value for name, value in os.environ.items()
        if name.upper() not in {'JDK_JAVA_OPTIONS', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'CLASSPATH'}}
@@ -89,7 +94,8 @@ def build(artifact_dir, java_home, output):
     output.mkdir(parents=True)
     classes = output / 'classes'
     sources = sorted((WORKER / 'src/main/java').rglob('*.java'))
-    compile_java(javac, classes, [PROTOCOL, *sources], [path for _, path, _ in dependencies])
+    compile_java(javac, classes, [PROTOCOL, BIJOY_PROTOCOL, *CONVERTER_SOURCES, *sources],
+                 [path for _, path, _ in dependencies])
     install = output / 'doc-worker'
     for folder in ['lib', 'licenses', 'notices']:
         (install / folder).mkdir(parents=True)
@@ -125,9 +131,12 @@ def build(artifact_dir, java_home, output):
                           'Rifat Al Maruf, BSSE1705, Institute of Information Technology, University of Dhaka.\n',
                           encoding='ascii', newline='\n')
     materials.append((WORKER_COORDINATE, own_notice))
+    attribution = install / 'notices/BIJOY_DIGITS_ATTRIBUTION.md'
+    shutil.copyfile(REPO / 'docs/BIJOY_DIGITS_ATTRIBUTION.md', attribution)
+    materials.append((WORKER_COORDINATE, attribution))
 
     manifest = install / 'manifest.tsv'
-    lines = ['doc-worker-bundle\t1', 'protocol\t1', f'main\t{MAIN_CLASS}', f'java\t{JAVA_RELEASE}']
+    lines = ['doc-worker-bundle\t1', 'protocol\t1+bijoy-3', f'main\t{MAIN_CLASS}', f'java\t{JAVA_RELEASE}']
     for coordinate, path in rows + sorted(materials, key=lambda item: item[1]):
         lines.append(f'{path.relative_to(install).as_posix()}\t{coordinate}\t{path.stat().st_size}\t{digest(path)}')
     manifest.write_text('\n'.join(lines) + '\n', encoding='ascii', newline='\n')

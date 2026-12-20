@@ -1,3 +1,4 @@
+import edu.du.iit.spl1.docworker.protocol.BijoyRequest;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -23,17 +24,19 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import edu.du.iit.spl1.docworker.protocol.Frame;
 
 /**
  * One exclusively owned managed collection. Keep its directory private to this
  * store while open; the file lock coordinates cooperating stores, not arbitrary
  * filesystem writers. Use reload() to reconcile intentional offline changes.
  *
- * Visible originals are the restart source of truth. Atomic moves require a
- * supporting filesystem. This is not a crash-atomic disk-and-memory transaction:
- * an interrupted, unacknowledged change may survive and be loaded on reopening.
+ * Visible originals and private Bijoy settings are the restart source of truth.
+ * Atomic moves require a supporting filesystem. An interrupted, unacknowledged
+ * change may survive and be loaded on reopening.
  * Staging and backup files remain private until the next mutation reclaims them.
  * Invalid names/content raise IllegalArgumentException; storage, existence and
  * recovery failures raise IOException. No operation accepts a caller-supplied path.
@@ -48,11 +51,17 @@ public final class DocumentStore implements AutoCloseable {
     private static final int MAX_MIXED_TEXT_UNITS = 2_000_000;
     private static final int MAX_MIXED_POSITIONS = 500_000;
     private static final String WORK_DIRECTORY = ".iit-store";
-    private static final Set<String> WORK_FILES = Set.of("lock", "next", "previous");
+    private static final String SETTINGS = "bijoy-settings";
+    private static final String SETTINGS_MARKER = "bijoy-configured";
+    private static final String SETTINGS_NEXT = "bijoy-next";
+    private static final byte[] MARKER = {1};
+    private static final Set<String> WORK_FILES = Set.of("lock", "next", "previous",
+            SETTINGS, SETTINGS_MARKER, SETTINGS_NEXT);
     private final Path root;
     private final Path work;
     private final int maxDocumentBytes;
     private final Admission admission;
+    private final LegacyDocAdapter legacyDoc;
     private final AfterMove afterMove;
     private final SearchEngine engine = new SearchEngine(true);
     private final Object rootKey;
@@ -60,11 +69,12 @@ public final class DocumentStore implements AutoCloseable {
     private FileChannel lockChannel;
     private FileLock collectionLock;
     private Object lockKey;
+    private Map<String, ManagedBijoyMetadata.Selection> publishedSettings = Map.of();
     private volatile boolean closed;
     private volatile boolean recoveryRequired;
 
     enum Admission {
-        TXT_ONLY, MIXED;
+        TXT_ONLY, MIXED, RESTRICTED_DOC;
 
         DocumentFormat format(String name) {
             String extension = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
@@ -75,6 +85,12 @@ public final class DocumentStore implements AutoCloseable {
                 case "txt" -> DocumentFormat.TXT;
                 case "pdf" -> DocumentFormat.PDF;
                 case "docx" -> DocumentFormat.DOCX;
+                case "doc" -> {
+                    if (this != RESTRICTED_DOC) {
+                        throw new IllegalArgumentException("Managed DOC admission is disabled.");
+                    }
+                    yield DocumentFormat.DOC;
+                }
                 default -> throw new IllegalArgumentException("Unsupported managed document extension.");
             };
         }
@@ -84,6 +100,7 @@ public final class DocumentStore implements AutoCloseable {
     interface AfterMove {
         // Package-local seam for deterministic filesystem interference tests.
         void verify() throws IOException;
+        default void beforeOriginalMove() throws IOException {}
     }
 
     public DocumentStore(Path directory) throws IOException {
@@ -106,11 +123,25 @@ public final class DocumentStore implements AutoCloseable {
 
     DocumentStore(Path directory, int maxDocumentBytes, Admission admission, AfterMove afterMove)
             throws IOException {
+        this(directory, maxDocumentBytes, admission, afterMove, null);
+    }
+
+    /** Internal opt-in. The caller owns the verified worker adapter and must keep it open. */
+    static DocumentStore openRestrictedDoc(Path directory, int limit, LegacyDocAdapter worker) throws IOException {
+        return new DocumentStore(directory, limit, Admission.RESTRICTED_DOC, () -> {}, Objects.requireNonNull(worker));
+    }
+
+    DocumentStore(Path directory, int maxDocumentBytes, Admission admission, AfterMove afterMove,
+                  LegacyDocAdapter worker) throws IOException {
         if (directory == null || maxDocumentBytes < 1) {
             throw new IllegalArgumentException("A directory and positive document size limit are required.");
         }
         this.maxDocumentBytes = maxDocumentBytes;
         this.admission = Objects.requireNonNull(admission);
+        if ((admission == Admission.RESTRICTED_DOC) != (worker != null)) {
+            throw new IllegalArgumentException("Restricted DOC requires an isolated worker.");
+        }
+        this.legacyDoc = worker;
         this.afterMove = Objects.requireNonNull(afterMove);
         root = directory.toAbsolutePath().normalize();
         checkDirectories(root.getParent());
@@ -118,9 +149,12 @@ public final class DocumentStore implements AutoCloseable {
         checkDirectories(root);
         rootKey = attributes(root).fileKey();
         work = root.resolve(WORK_DIRECTORY);
-        // Reject an unsuitable collection before creating private bookkeeping.
-        SearchEngine.EngineState initial = prepareVisible();
-        if (!Files.exists(work, LinkOption.NOFOLLOW_LINKS)) { Files.createDirectory(work); }
+        // Reject unsuitable legacy collections before creating private bookkeeping.
+        SearchEngine.EngineState legacyInitial = null;
+        if (!Files.exists(work, LinkOption.NOFOLLOW_LINKS)) {
+            legacyInitial = prepareVisible(Map.of());
+            Files.createDirectory(work);
+        }
         checkDirectories(work);
         workKey = attributes(work).fileKey();
         try {
@@ -133,9 +167,8 @@ public final class DocumentStore implements AutoCloseable {
             }
             if (collectionLock == null) { throw new IOException("Managed collection is already open."); }
             lockKey = attributes(work.resolve("lock")).fileKey();
-            verifyVisible(initial);
-            engine.publish(initial);
-        } catch (IOException | RuntimeException failure) {
+            rebuild(legacyInitial);
+        } catch (IOException | RuntimeException | Error failure) {
             try { if (lockChannel != null) { lockChannel.close(); } }
             catch (IOException cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
@@ -153,7 +186,7 @@ public final class DocumentStore implements AutoCloseable {
 
     public int getMaxDocumentBytes() { return maxDocumentBytes; }
 
-    boolean admitsMixedFormats() { return admission == Admission.MIXED; }
+    boolean admitsMixedFormats() { return admission != Admission.TXT_ONLY; }
 
     static final class CollectionLimitException extends IOException {
         CollectionLimitException(String message) { super(message); }
@@ -167,43 +200,81 @@ public final class DocumentStore implements AutoCloseable {
     public synchronized void add(String filename, InputStream content) throws IOException {
         ensureUsable();
         DocumentFormat format = validateFilename(filename);
-        change(filename, format, readInput(content, format, null), Operation.ADD);
+        change(filename, format, readInput(content, format, null), Operation.ADD, null);
     }
 
     public synchronized void replace(String filename, byte[] content) throws IOException {
         replace(filename, byteInput(content));
     }
 
-    /** The caller owns the stream; at most limit+1 bytes are consumed. */
+    /** The caller owns the stream. A successful default replacement clears any Bijoy selection. */
     public synchronized void replace(String filename, InputStream content) throws IOException {
         ensureUsable();
         DocumentFormat format = validateFilename(filename);
-        change(filename, format, readInput(content, format, filename), Operation.REPLACE);
+        change(filename, format, readInput(content, format, filename), Operation.REPLACE, null);
+    }
+
+    synchronized void addBijoyDocx(String filename, byte[] content, DocxBijoySelection.Selection selection)
+            throws IOException {
+        ensureUsable();
+        requireFormat(filename, DocumentFormat.DOCX);
+        change(filename, DocumentFormat.DOCX, readInput(byteInput(content), DocumentFormat.DOCX, null),
+                Operation.ADD, Objects.requireNonNull(selection));
+    }
+
+    synchronized void replaceBijoyDocx(String filename, byte[] content, DocxBijoySelection.Selection selection)
+            throws IOException {
+        ensureUsable();
+        requireFormat(filename, DocumentFormat.DOCX);
+        change(filename, DocumentFormat.DOCX, readInput(byteInput(content), DocumentFormat.DOCX, filename),
+                Operation.REPLACE, Objects.requireNonNull(selection));
+    }
+
+    /** Accepts a caller-selected subset of ranges discovered by the isolated DOC worker. */
+    synchronized void addBijoyDoc(String filename, byte[] content, BijoyRequest.Selection selection)
+            throws IOException {
+        ensureUsable();
+        requireFormat(filename, DocumentFormat.DOC);
+        change(filename, DocumentFormat.DOC, readInput(byteInput(content), DocumentFormat.DOC, null),
+                Operation.ADD, new ManagedBijoyMetadata.DocSelection(selection));
+    }
+
+    synchronized void replaceBijoyDoc(String filename, byte[] content, BijoyRequest.Selection selection)
+            throws IOException {
+        ensureUsable();
+        requireFormat(filename, DocumentFormat.DOC);
+        change(filename, DocumentFormat.DOC, readInput(byteInput(content), DocumentFormat.DOC, filename),
+                Operation.REPLACE, new ManagedBijoyMetadata.DocSelection(selection));
+    }
+
+    private void requireFormat(String name, DocumentFormat format) {
+        if (validateFilename(name) != format) {
+            throw new IllegalArgumentException("Bijoy selection requires a managed " + format + ".");
+        }
     }
 
     public synchronized void delete(String filename) throws IOException {
         ensureUsable();
         DocumentFormat format = validateFilename(filename);
-        change(filename, format, null, Operation.DELETE);
+        change(filename, format, null, Operation.DELETE, null);
     }
 
     /** Validates the whole collection before rebuilding; failed builds keep the old snapshot. */
     public synchronized void reload() throws IOException {
         ensureOpen();
         checkLocations();
-        SearchEngine.EngineState candidate = prepareVisible();
-        verifyVisible(candidate);
-        engine.publish(candidate);
+        rebuild(null);
         recoveryRequired = false;
     }
 
     private enum Operation { ADD, REPLACE, DELETE }
 
-    private void change(String filename, DocumentFormat format, byte[] content, Operation operation)
+    private void change(String filename, DocumentFormat format, byte[] content, Operation operation,
+                        ManagedBijoyMetadata.Selection selection)
             throws IOException {
-        String text = content == null ? null : extract(format, content);
+        String text = content == null ? null : extract(format, content, selection);
         SearchEngine.EngineState published = engine.snapshot();
-        verifyVisible(published);
+        verifyVisible(published, publishedSettings);
         IndexedContent old = published.find(filename);
         if (operation == Operation.ADD) {
             for (String name : published.names()) {
@@ -246,19 +317,38 @@ public final class DocumentStore implements AutoCloseable {
         checkLocations();
         requireBytes(target, oldBytes);
 
+        var previousSettings = new ManagedBijoyMetadata.State(publishedSettings, null);
+        boolean metadataUpdate = selection != null || publishedSettings.containsKey(filename);
+        var journal = metadataUpdate ? new ManagedBijoyMetadata.State(publishedSettings,
+                new ManagedBijoyMetadata.Pending(filename, ManagedBijoyMetadata.fingerprint(oldBytes),
+                        ManagedBijoyMetadata.fingerprint(content), selection)) : null;
+        var nextSettings = metadataUpdate ? journal.settle(true) : previousSettings;
         try {
+            if (metadataUpdate) {
+                initializeSettings();
+                persistSettings(journal);
+                afterMove.beforeOriginalMove();
+            }
             if (operation == Operation.DELETE) { atomicMove(target, previous); }
             else { atomicMove(next, target); }
             afterMove.verify();
-            verifyVisible(candidate);
+            verifyOriginals(candidate);
+            if (metadataUpdate) {
+                if (!readSettings().equals(journal)) { throw new IOException("Managed Bijoy journal changed."); }
+                persistSettings(nextSettings);
+            } else {
+                verifySettings(previousSettings.settings());
+            }
         } catch (IOException | RuntimeException failure) {
-            rollback(target, previous, oldBytes, content, published, failure);
+            rollback(target, previous, oldBytes, content, published, previousSettings, journal, failure);
         }
+        publishedSettings = nextSettings.settings();
         engine.publish(candidate);
     }
 
     private void rollback(Path target, Path previous, byte[] oldBytes, byte[] content,
-                          SearchEngine.EngineState published, Exception failure) throws IOException {
+                          SearchEngine.EngineState published, ManagedBijoyMetadata.State previousSettings,
+                          ManagedBijoyMetadata.State journal, Exception failure) throws IOException {
         try {
             checkLocations();
             // A failed atomic move may have left the original in place.
@@ -271,7 +361,9 @@ public final class DocumentStore implements AutoCloseable {
                     atomicMove(previous, target);
                 }
             }
-            verifyVisible(published);
+            verifyOriginals(published);
+            if (journal != null && readSettings().equals(journal)) { persistSettings(previousSettings); }
+            verifySettings(previousSettings.settings());
         } catch (IOException | RuntimeException rollback) {
             recoveryRequired = true;
             IOException problem = new IOException(
@@ -282,15 +374,19 @@ public final class DocumentStore implements AutoCloseable {
         throw new IOException("Document update failed; previous disk content and index were preserved.", failure);
     }
 
-    private SearchEngine.EngineState prepareVisible() throws IOException {
+    private SearchEngine.EngineState prepareVisible(Map<String, ManagedBijoyMetadata.Selection> settings)
+            throws IOException {
         List<String> names = visibleNames();
+        if (!new HashSet<>(names).containsAll(settings.keySet())) {
+            throw new IOException("Managed Bijoy settings reference a missing document.");
+        }
         Collections.sort(names);
         Preparation preparation = new Preparation(names.size());
         for (String name : names) {
             DocumentFormat format = admission.format(name);
             byte[] bytes = readStoredOriginal(root.resolve(name), inputLimit(format, preparation.remainingBytes()));
             String text;
-            try { text = extract(format, bytes); }
+            try { text = extract(format, bytes, settings.get(name)); }
             catch (IllegalArgumentException invalid) {
                 throw new IOException("Managed collection contains an invalid document.", invalid);
             }
@@ -306,17 +402,17 @@ public final class DocumentStore implements AutoCloseable {
         private int remainingPositions = MAX_MIXED_POSITIONS;
 
         Preparation(int size) throws IOException {
-            if (admission == Admission.MIXED && size > MAX_MIXED_DOCUMENTS) {
+            if (admission != Admission.TXT_ONLY && size > MAX_MIXED_DOCUMENTS) {
                 throw new CollectionLimitException("Managed collection exceeds the document count limit.");
             }
         }
 
         int remainingBytes() {
-            return admission == Admission.MIXED ? (int) (MAX_MIXED_BYTES - originalBytes) : Integer.MAX_VALUE;
+            return admission != Admission.TXT_ONLY ? (int) (MAX_MIXED_BYTES - originalBytes) : Integer.MAX_VALUE;
         }
 
         void add(String name, DocumentFormat format, byte[] bytes, String text) throws IOException {
-            if (admission == Admission.MIXED) {
+            if (admission != Admission.TXT_ONLY) {
                 if (bytes.length > remainingBytes()) { throw collectionByteLimit(); }
                 originalBytes += bytes.length;
                 textUnits += text.length();
@@ -350,7 +446,7 @@ public final class DocumentStore implements AutoCloseable {
                     if (collides(seen, name)) { throw new IOException("Managed collection contains colliding filenames."); }
                 }
                 names.add(name);
-                if (admission == Admission.MIXED && names.size() > MAX_MIXED_DOCUMENTS) {
+                if (admission != Admission.TXT_ONLY && names.size() > MAX_MIXED_DOCUMENTS) {
                     throw new CollectionLimitException("Managed collection exceeds the document count limit.");
                 }
             }
@@ -358,7 +454,13 @@ public final class DocumentStore implements AutoCloseable {
         return names;
     }
 
-    private void verifyVisible(SearchEngine.EngineState expected) throws IOException {
+    private void verifyVisible(SearchEngine.EngineState expected,
+                               Map<String, ManagedBijoyMetadata.Selection> settings) throws IOException {
+        verifyOriginals(expected);
+        verifySettings(settings);
+    }
+
+    private void verifyOriginals(SearchEngine.EngineState expected) throws IOException {
         checkLocations();
         List<String> names;
         try { names = visibleNames(); }
@@ -384,13 +486,14 @@ public final class DocumentStore implements AutoCloseable {
         return new ByteArrayInputStream(bytes);
     }
 
-    private enum LimitKind { DOCUMENT, PDF, DOCX, COLLECTION }
+    private enum LimitKind { DOCUMENT, PDF, DOCX, DOC, COLLECTION }
 
     private record InputLimit(int bytes, LimitKind kind) {
         void reject(boolean stored) throws IOException {
             switch (kind) {
                 case PDF -> throw new DocumentExtractionException(DocumentExtractionException.Reason.INPUT_LIMIT);
                 case DOCX -> throw new DocumentExtractionException(DocumentExtractionException.Reason.DOCX_INPUT_LIMIT);
+                case DOC -> throw new DocumentExtractionException(DocumentExtractionException.Reason.DOC_INPUT_LIMIT);
                 case COLLECTION -> throw collectionByteLimit();
                 case DOCUMENT -> {
                     if (stored) { throw new IOException("Stored document exceeds the byte limit."); }
@@ -409,12 +512,14 @@ public final class DocumentStore implements AutoCloseable {
             case TXT -> maxDocumentBytes;
             case PDF -> PdfTextExtractor.MAX_INPUT_BYTES;
             case DOCX -> MAX_DOCX_INPUT_BYTES;
+            case DOC -> Frame.MAX_INPUT;
         };
         if (remainingBytes < Math.min(maxDocumentBytes, parserLimit)) {
             return new InputLimit(remainingBytes, LimitKind.COLLECTION);
         }
         if (parserLimit < maxDocumentBytes) {
-            return new InputLimit(parserLimit, format == DocumentFormat.PDF ? LimitKind.PDF : LimitKind.DOCX);
+            return new InputLimit(parserLimit, format == DocumentFormat.PDF ? LimitKind.PDF
+                    : format == DocumentFormat.DOC ? LimitKind.DOC : LimitKind.DOCX);
         }
         return new InputLimit(maxDocumentBytes, LimitKind.DOCUMENT);
     }
@@ -422,7 +527,7 @@ public final class DocumentStore implements AutoCloseable {
     private byte[] readInput(InputStream input, DocumentFormat format, String replacedName) throws IOException {
         if (input == null) { throw new IllegalArgumentException("Document content is required."); }
         int remainingBytes = Integer.MAX_VALUE;
-        if (admission == Admission.MIXED) {
+        if (admission != Admission.TXT_ONLY) {
             SearchEngine.EngineState published = engine.snapshot();
             remainingBytes = MAX_MIXED_BYTES;
             for (String name : published.names()) {
@@ -472,11 +577,19 @@ public final class DocumentStore implements AutoCloseable {
         }
     }
 
-    private static String extract(DocumentFormat format, byte[] bytes) throws DocumentExtractionException {
+    private String extract(DocumentFormat format, byte[] bytes, ManagedBijoyMetadata.Selection selection)
+            throws IOException {
+        requireSelectionFormat(format, selection);
         return switch (format) {
             case TXT -> decodeText(bytes);
             case PDF -> PdfTextExtractor.extract(bytes);
-            case DOCX -> DocxTextExtractor.extract(bytes);
+            case DOCX -> selection instanceof DocxBijoySelection.Selection docx
+                    ? DocxBijoySelection.extract(bytes, docx) : DocxTextExtractor.extract(bytes);
+            case DOC -> {
+                if (legacyDoc == null) { throw new IOException("Restricted DOC worker is unavailable."); }
+                yield selection instanceof ManagedBijoyMetadata.DocSelection doc
+                        ? legacyDoc.extractBijoy(bytes, doc.ranges()) : legacyDoc.extract(bytes);
+            }
         };
     }
 
@@ -571,6 +684,105 @@ public final class DocumentStore implements AutoCloseable {
         checkWorkFiles();
         Files.deleteIfExists(work.resolve("next"));
         Files.deleteIfExists(work.resolve("previous"));
+    }
+
+    private ManagedBijoyMetadata.State readSettings() throws IOException {
+        checkLocations();
+        Path marker = work.resolve(SETTINGS_MARKER);
+        Path file = work.resolve(SETTINGS);
+        boolean configured = !Files.notExists(marker, LinkOption.NOFOLLOW_LINKS);
+        if (configured && !Arrays.equals(MARKER, readFile(marker, MARKER.length))) {
+            throw new IOException("Invalid managed Bijoy marker.");
+        }
+        if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
+            if (configured) { throw new IOException("Managed Bijoy metadata is missing."); }
+            return ManagedBijoyMetadata.empty();
+        }
+        var stored = ManagedBijoyMetadata.decode(readFile(file, ManagedBijoyMetadata.MAX_BYTES));
+        if (!configured && !stored.equals(ManagedBijoyMetadata.empty())) {
+            throw new IOException("Managed Bijoy marker is missing.");
+        }
+        return stored;
+    }
+
+    private void verifySettings(Map<String, ManagedBijoyMetadata.Selection> expected) throws IOException {
+        verifySettings(new ManagedBijoyMetadata.State(expected, null));
+    }
+
+    private void verifySettings(ManagedBijoyMetadata.State expected) throws IOException {
+        if (!readSettings().equals(expected)) {
+            throw new IOException("Managed Bijoy settings changed outside DocumentStore; call reload().");
+        }
+    }
+
+    private void initializeSettings() throws IOException {
+        if (Files.notExists(work.resolve(SETTINGS_MARKER), LinkOption.NOFOLLOW_LINKS)) {
+            persistSettings(ManagedBijoyMetadata.empty());
+            publishSettingsFile(SETTINGS_MARKER, MARKER);
+        }
+    }
+
+    private void persistSettings(ManagedBijoyMetadata.State state) throws IOException {
+        publishSettingsFile(SETTINGS, ManagedBijoyMetadata.encode(state));
+    }
+
+    private void publishSettingsFile(String name, byte[] bytes) throws IOException {
+        checkLocations();
+        Path staged = work.resolve(SETTINGS_NEXT);
+        Files.deleteIfExists(staged);
+        stage(staged, bytes);
+        atomicMove(staged, work.resolve(name));
+    }
+
+    private void rebuild(SearchEngine.EngineState legacyInitial) throws IOException {
+        var state = readSettings();
+        for (var entry : state.settings().entrySet()) {
+            requireSelectionFormat(settingsFormat(entry.getKey()), entry.getValue());
+        }
+        var pending = state.pending();
+        String fingerprint = pending == null ? null : pendingFingerprint(pending);
+        // If both hashes match, the same-byte update can be completed safely.
+        var settled = pending == null ? state : state.settle(fingerprint.equals(pending.after()));
+        var settings = settled.settings();
+        var candidate = legacyInitial != null && settings.isEmpty() ? legacyInitial : prepareVisible(settings);
+        if (pending != null) {
+            IndexedContent original = candidate.find(pending.name());
+            if (!fingerprint.equals(ManagedBijoyMetadata.fingerprint(
+                    original == null ? null : original.copyOriginalBytes()))) {
+                throw new IOException("Managed original changed during Bijoy recovery.");
+            }
+        }
+        verifyOriginals(candidate);
+        verifySettings(state);
+        // Keep the journal available if validation or worker extraction failed.
+        if (pending != null) { persistSettings(settled); }
+        publishedSettings = settings;
+        engine.publish(candidate);
+    }
+
+    private String pendingFingerprint(ManagedBijoyMetadata.Pending pending) throws IOException {
+        DocumentFormat format = settingsFormat(pending.name());
+        requireSelectionFormat(format, pending.selection());
+        Path original = root.resolve(pending.name());
+        byte[] bytes = Files.notExists(original, LinkOption.NOFOLLOW_LINKS) ? null
+                : readStoredOriginal(original, inputLimit(format, Integer.MAX_VALUE));
+        String fingerprint = ManagedBijoyMetadata.fingerprint(bytes);
+        if (!fingerprint.equals(pending.after()) && !fingerprint.equals(pending.before())) {
+            throw new IOException("Interrupted Bijoy update does not match the managed original.");
+        }
+        return fingerprint;
+    }
+
+    private DocumentFormat settingsFormat(String name) throws IOException {
+        try { return validateFilename(name); }
+        catch (IllegalArgumentException invalid) { throw new IOException("Invalid managed Bijoy document name.", invalid); }
+    }
+
+    private static void requireSelectionFormat(DocumentFormat format, ManagedBijoyMetadata.Selection selection)
+            throws IOException {
+        if (selection != null && format != selection.format()) {
+            throw new IOException("Managed Bijoy selection format does not match the document.");
+        }
     }
 
     private static void stage(Path path, byte[] bytes) throws IOException {

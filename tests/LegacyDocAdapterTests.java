@@ -1,15 +1,21 @@
 import edu.du.iit.spl1.docworker.protocol.Frame;
+import edu.du.iit.spl1.docworker.protocol.BijoyRequest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 final class LegacyDocAdapterTests {
     private static final Set<String> CHECKS = new HashSet<>();
@@ -22,6 +28,7 @@ final class LegacyDocAdapterTests {
     private final Path root;
     private final Path results;
     private final Path controls;
+    private final boolean skipUnicodeProbe;
 
 
     private record Fixture(String name, Path file, String digest, String text, int positions) {
@@ -44,6 +51,7 @@ final class LegacyDocAdapterTests {
         root = Files.createDirectory(Path.of(args[5]));
         results = Path.of(args[6]);
         controls = Path.of(args[7]);
+        skipUnicodeProbe = args.length == 9 && "--skip-unicode-path-probe".equals(args[8]);
     }
 
     public static void main(String[] args) throws Exception {
@@ -53,6 +61,13 @@ final class LegacyDocAdapterTests {
     private void run() throws Exception {
         List<Fixture> fixtures = fixtures();
         Fixture ordinary = fixtures.stream().filter(f -> f.name.equals("ordinary-word.doc")).findFirst().orElseThrow();
+        List<String> ordinaryTokens = List.of("iit", "academic", "notice", "the", "algorithms", "class",
+                "will", "begin", "at", "ten", "\u09ac\u09be\u0982\u09b2\u09be",
+                "\u098f\u0995\u09be\u09a1\u09c7\u09ae\u09bf\u0995", "\u09a8\u09cb\u099f\u09bf\u09b6");
+        if (!new TextProcessor().tokenize(ordinary.text).equals(ordinaryTokens)
+                || ordinary.positions != ordinaryTokens.size()) {
+            throw new AssertionError("Ordinary fixture tokens disagree with the specified Unicode sequence");
+        }
         Path stage = Files.createDirectory(root.resolve("stage"));
         Path spaceStage = Files.createDirectory(root.resolve("staging with spaces"));
         Path unicodeStage = Files.createDirectory(root.resolve("staging " + BANGLA));
@@ -65,9 +80,54 @@ final class LegacyDocAdapterTests {
         configuration("unicode-install-only", unicodeInstall, stage, ordinary);
         configuration("unicode-stage-only", offline, unicodeStage, ordinary);
         genuine(unicodeInstall, unicodeStage, fixtures);
-        paths(unicodeStage);
+        bijoyProtocol(stage, ordinary, fixtures.get(1));
         boundaries(stage);
         originalByteOwnership(stage);
+        deadlineAndCancellation(stage);
+        closeDuringStaging(stage);
+        rejectUnsafeTemporaryEntry();
+        if (skipUnicodeProbe) { System.out.println("SKIP\tunicode-classpath-and-real-private-temp-file"); }
+        else { paths(unicodeStage); }
+    }
+
+    private void bijoyProtocol(Path stage, Fixture ordinary, Fixture other) throws Exception {
+        byte[] input = ordinary.verifiedBytes();
+        byte[] snapshot = input.clone();
+        var verified = bundle(original);
+        check("bijoy-bundle-capability", verified.supportsBijoy() && verified.verify().size() == 9,
+                "pinned worker and eight dependencies", "verified classpath");
+        try (var supervisor = new DocWorkerSupervisor(java, stage);
+             var adapter = new LegacyDocAdapter(verified, supervisor)) {
+            var discovery = adapter.discoverBijoy(input);
+            var otherDiscovery = adapter.discoverBijoy(other.verifiedBytes());
+            check("bijoy-binary-discovery", discovery.groups().isEmpty()
+                            && !discovery.binding().equals(otherDiscovery.binding()) && Arrays.equals(input, snapshot),
+                    "no eligible groups, distinct document bindings and preserved bytes", discovery.toString());
+            var group = new BijoyRequest.Group(0, 1);
+            for (var checkCase : List.of(
+                    new BijoyRequest.Selection(discovery.binding(), List.of(group)),
+                    new BijoyRequest.Selection(otherDiscovery.binding(), List.of(group)))) {
+                try {
+                    adapter.extractBijoy(input, checkCase);
+                    throw new AssertionError("Expected rejected selection");
+                } catch (DocumentExtractionException error) {
+                    if (error.reason() != DocumentExtractionException.Reason.DOC_INVALID_CONVERSION_SELECTION) { throw error; }
+                }
+            }
+            check("bijoy-ineligible-and-stale-selection", empty(stage),
+                    "both rejected with specific adapter reason and clean stage", "rejected and cleaned");
+            for (var args : List.of(List.of("discover", "bijoy-52"), List.of("anything", "bijoy-2000"),
+                    List.of("convert", "bijoy-2000", discovery.binding(), "0:1", "0:1"),
+                    Collections.nCopies(BijoyRequest.MAX_GROUPS + 4, "x"))) {
+                var base = verified.child();
+                var result = supervisor.invoke(input, new DocWorkerSupervisor.Child(base.classpath(), base.mainClass(), args),
+                        DocWorkerSupervisor.DEADLINE, verified);
+                if (result.result().status() != Frame.Status.INVALID_OPTIONS || !result.exited() || !result.cleaned()) {
+                    throw new AssertionError("Invalid options were not rejected and cleaned: " + result);
+                }
+            }
+            check("bijoy-invalid-wire-options", empty(stage), "four invalid requests rejected and cleaned", "rejected");
+        }
     }
 
     private List<Fixture> fixtures() throws IOException {
@@ -136,16 +196,146 @@ final class LegacyDocAdapterTests {
         Path unicodeControls = copy(controls, root.resolve("probe classes " + BANGLA));
         var child = new DocWorkerSupervisor.Child(unicodeControls.toString(), "LegacyDocTestChild", List.of("path-probe"));
         try (var worker = new DocWorkerSupervisor(java, unicodeStage)) {
-            var e = worker.invoke(new byte[]{'X'}, child, Duration.ofSeconds(5), null);
+            var e = worker.invoke(new byte[]{'X'}, child, DocWorkerSupervisor.DEADLINE, null);
             String text = e.result().text();
-            String hex = text == null ? e.result().status() + " " + e.diagnostics().replaceAll("\\R", " ")
-                    : hex(text);
+            String output = text == null ? e.result().status().name() : hex(text);
             check("unicode-classpath-and-real-private-temp-file",
-                    text != null && text.equals(BANGLA + " \uD83D\uDE42") && e.exited() && e.cleaned()
+                    text != null && text.equals(BANGLA + " \uD83D\uDE42") && e.exited()
+                            && Integer.valueOf(0).equals(e.exitCode()) && e.cleaned()
                             && empty(unicodeStage),
                     "probe class loaded and file created in real Unicode tmp; e0a6ace0a6bee0a682e0a6b2e0a6be20f09f9982",
-                    hex);
+                    output + "; native exit=" + e.exitCode() + "; cleaned=" + e.cleaned()
+                            + "; child diagnostics=" + e.diagnostics().replaceAll("\\R", " "));
         }
+    }
+
+    private void deadlineAndCancellation(Path stage) throws Exception {
+        DocWorkerBundle verified = bundle(original);
+        byte[] input = {'X'};
+        Duration budget = Duration.ofSeconds(1);
+        for (String stopAt : List.of("before-verification", "before-staging", "created-job", "stage-write", "before-start")) {
+            var hooks = new DocWorkerSupervisor.Hooks() {
+                private long now;
+
+                @Override public long nanoTime() { return now; }
+
+                @Override public void at(String point) {
+                    if (point.equals(stopAt)) { now = budget.toNanos(); }
+                }
+
+                @Override public Process start(ProcessBuilder builder) {
+                    throw new AssertionError("Expired request attempted launch: " + stopAt);
+                }
+            };
+            try (var worker = new DocWorkerSupervisor(java, stage, hooks)) {
+                var e = worker.invoke(input, verified.child(), budget, verified);
+                check("deadline-" + stopAt, e.result().status() == Frame.Status.TIMEOUT && !e.started()
+                                && e.exitCode() == null && e.cleaned() && empty(stage) && input[0] == 'X',
+                        "timeout, no launch, original bytes intact and stage empty", e.result().status().name());
+            }
+        }
+
+        var interruptedStage = new DocWorkerSupervisor.Hooks() {
+            @Override public void at(String point) {
+                if (point.equals("stage-write")) { Thread.currentThread().interrupt(); }
+            }
+
+            @Override public Process start(ProcessBuilder builder) {
+                throw new AssertionError("Interrupted staging attempted launch");
+            }
+        };
+        try (var worker = new DocWorkerSupervisor(java, stage, interruptedStage)) {
+            var e = worker.invoke(input, verified.child(), DocWorkerSupervisor.DEADLINE, verified);
+            check("interrupted-stage", Thread.interrupted() && e.result().status() == Frame.Status.CHILD_PROCESS_FAILURE
+                            && !e.started() && e.cleaned() && empty(stage) && input[0] == 'X',
+                    "interrupt restored after cleanup, no launch", e.result().status().name());
+        }
+
+        var lateResult = new DocWorkerSupervisor.Hooks() {
+            private long offset;
+
+            @Override public long nanoTime() { return System.nanoTime() + offset; }
+
+            @Override public void at(String point) {
+                if (point.equals("cleanup-confirmation")) { offset = DocWorkerSupervisor.DEADLINE.toNanos(); }
+            }
+        };
+        var child = new DocWorkerSupervisor.Child(controls.toString(), "LegacyDocTestChild", List.of("snapshot"));
+        try (var worker = new DocWorkerSupervisor(java, stage, lateResult)) {
+            var e = worker.invoke(input, child, DocWorkerSupervisor.DEADLINE, null);
+            check("deadline-before-result-delivery", e.result().status() == Frame.Status.TIMEOUT && e.started()
+                            && e.exited() && Integer.valueOf(0).equals(e.exitCode()) && e.cleaned() && empty(stage),
+                    "native exit 0, stage empty and expired result withheld",
+                    e.result().status() + "; native exit=" + e.exitCode());
+        }
+    }
+
+    private void closeDuringStaging(Path stage) throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var hooks = new DocWorkerSupervisor.Hooks() {
+            @Override public void at(String point) throws IOException, InterruptedException {
+                if (point.equals("stage-write")) {
+                    entered.countDown();
+                    if (!release.await(10, TimeUnit.SECONDS)) { throw new IOException("Staging test gate expired"); }
+                }
+            }
+
+            @Override public Process start(ProcessBuilder builder) {
+                throw new AssertionError("Closed supervisor attempted launch");
+            }
+        };
+        var worker = new DocWorkerSupervisor(java, stage, hooks);
+        var child = new DocWorkerSupervisor.Child(controls.toString(), "LegacyDocTestChild", List.of("snapshot"));
+        var request = new FutureTask<>(() -> worker.invoke(new byte[]{'X'}, child, DocWorkerSupervisor.DEADLINE, null));
+        Thread.ofPlatform().daemon().start(request);
+        boolean closedWhileActive = false;
+        boolean stillStaged;
+        try {
+            if (!entered.await(5, TimeUnit.SECONDS)) { throw new AssertionError("Request did not reach staging"); }
+            try { worker.close(); }
+            catch (IOException expected) { closedWhileActive = true; }
+            stillStaged = !empty(stage) && !request.isDone();
+        } finally {
+            release.countDown();
+        }
+        var e = request.get(10, TimeUnit.SECONDS);
+        worker.close();
+        check("close-during-staging", closedWhileActive && stillStaged && !e.started() && e.cleaned()
+                        && e.result().status() == Frame.Status.CHILD_PROCESS_FAILURE && empty(stage),
+                "bounded close reports active staging, sole invocation owner then removes artifacts", e.result().status().name());
+    }
+
+    private void rejectUnsafeTemporaryEntry() throws Exception {
+        Path stage = Files.createDirectory(root.resolve("private-entry-rejection"));
+        byte[] sentinel = {7};
+        Path[] unexpected = new Path[1];
+        var hooks = new DocWorkerSupervisor.Hooks() {
+            @Override public void at(String point) throws IOException {
+                if (point.equals("created-job")) {
+                    try (var entries = Files.list(stage)) {
+                        unexpected[0] = entries.findFirst().orElseThrow().resolve("tmp");
+                    }
+                    Files.write(unexpected[0], sentinel, StandardOpenOption.CREATE_NEW);
+                }
+            }
+
+            @Override public Process start(ProcessBuilder builder) {
+                throw new AssertionError("Unexpected temporary entry permitted launch");
+            }
+        };
+        var worker = new DocWorkerSupervisor(java, stage, hooks);
+        var e = worker.invoke(new byte[]{'X'}, bundle(original).child(), DocWorkerSupervisor.DEADLINE, null);
+        boolean shutdownRefused = false;
+        try { worker.close(); }
+        catch (IOException expected) { shutdownRefused = true; }
+        check("unexpected-temp-entry-preserved", e.result().status() == Frame.Status.CLEANUP_FAILURE
+                        && !e.started() && !e.cleaned() && shutdownRefused
+                        && Arrays.equals(sentinel, Files.readAllBytes(unexpected[0])),
+                "no launch or removal of an unowned entry; shutdown reports incomplete cleanup", e.result().status().name());
+        Files.delete(unexpected[0]);
+        Files.delete(unexpected[0].getParent());
+        Files.delete(stage);
     }
 
     private void boundaries(Path staging) throws Exception {

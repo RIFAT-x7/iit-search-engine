@@ -29,6 +29,15 @@
     <build>
         <sourceDirectory>src</sourceDirectory>
         <testSourceDirectory>tests</testSourceDirectory>
+        <resources>
+            <resource>
+                <directory>docs</directory>
+                <targetPath>META-INF</targetPath>
+                <includes>
+                    <include>BIJOY_DIGITS_ATTRIBUTION.md</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
