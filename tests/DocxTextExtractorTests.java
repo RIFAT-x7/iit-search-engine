@@ -857,6 +857,12 @@ final class DocxTextExtractorTests {
                 + fontRun(OTHER_FONT, " English বাংলা") + "</w:p>").parts);
     }
 
+    static byte[] bijoyPreviewFixture(String first, String second) throws IOException {
+        return zip(fixture("<w:p>" + fontRun(LEGACY_FONT, first.substring(0, 2))
+                + fontRun(LEGACY_FONT + "<w:b/>", first.substring(2))
+                + fontRun(OTHER_FONT, " English বাংলা ") + fontRun(LEGACY_FONT, second) + "</w:p>").parts);
+    }
+
     private static byte[] goodZip() throws Exception { return zip(fixture(p("Readable")).parts); }
     private static byte[] growthHint(int padding) {
         byte[] extra = new byte[padding + 8];

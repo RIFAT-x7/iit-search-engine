@@ -21,4 +21,5 @@ Thumbs.db
 # Opt-in runtime-managed documents and private staging/locks
 /data/managed/
 /data/managed-mixed/
+/data/managed-bijoy-doc/
 /data/lan-demo/

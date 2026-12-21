@@ -22,6 +22,12 @@ function client(mode = "managed") {
             set textContent(value) { this.replaceChildren(); this._text = String(value); },
             replaceChildren() { for (const child of this.children) { child.parentElement = null; } this.children = []; this._text = ""; },
             appendChild(child) { child.parentElement = this; this.children.push(child); return child; },
+            append(...children) { for (const child of children) { this.appendChild(child); } },
+            querySelectorAll(selector) {
+                if (selector !== "input:checked" && selector !== "input") { throw new Error("Unexpected selector"); }
+                return this.children.flatMap(child => child.children.filter(node => node.tagName === "input"
+                    && (selector === "input" || node.checked)));
+            },
             setAttribute(name, value) { this.attributes[name] = value; },
             addEventListener(type, listener) { this.listeners[type] = listener; },
             focus() { if (!this.disabled && !this.hidden) { document.activeElement = this; } },
@@ -453,6 +459,60 @@ async function main() {
         page.get("lock-admin").click(); page.respond(0, { documents: ["secret.txt"] }); await pending;
         assert.equal(page.get("manager-workspace").hidden, true); assert.deepEqual(page.names(), []);
         assert.equal(page.requests[0].options.signal.aborted, true);
+    });
+    await test("Bijoy discovery renders text safely and preview uses the selected group", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        page.choose("upload-file", file("legacy.docx")); page.get("upload-bijoy").checked = true;
+        const discovery = page.submit("upload-form");
+        page.respond(1, { operation: "f".repeat(64) }); await tick();
+        page.respond(2, { session: "a".repeat(64), format: "DOCX", groups: [{ id: 0, text: "<script>", truncated: false }] });
+        await discovery;
+        assert.equal(page.get("bijoy-panel").hidden, false);
+        assert.match(page.get("bijoy-groups").textContent, /<script>/);
+        page.get("bijoy-groups").children[0].children[0].checked = true;
+        const preview = page.get("bijoy-preview").click();
+        assert.match(page.requests[3].options.body, /group=0/);
+        page.respond(3, { groups: [{ id: 0, original: "<script>", converted: "বাংলা" }] });
+        await preview;
+        assert.match(page.get("bijoy-output").textContent, /বাংলা/);
+    });
+    await test("Late Bijoy discovery cannot reopen a locked workspace", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        page.choose("upload-file", file("legacy.docx")); page.get("upload-bijoy").checked = true;
+        const discovery = page.submit("upload-form");
+        page.get("lock-admin").click();
+        page.respond(1, { operation: "b".repeat(64) });
+        await discovery;
+        assert.equal(page.requests[2].url, "/admin/bijoy/discovery");
+        assert.equal(page.get("bijoy-panel").hidden, true);
+        assert.equal(page.get("manager-workspace").hidden, true);
+    });
+    await test("Changing a file invalidates an in-flight discovery", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        page.choose("upload-file", file("first.docx")); page.get("upload-bijoy").checked = true;
+        const discovery = page.submit("upload-form");
+        page.respond(1, { operation: "c".repeat(64) }); await tick();
+        page.choose("upload-file", file("second.docx"));
+        assert.equal(page.requests[2].options.signal.aborted, true);
+        assert.equal(page.requests[3].url, "/admin/bijoy/discovery");
+        page.respond(2, { session: "c".repeat(64), format: "DOCX", groups: [] });
+        await discovery;
+        assert.equal(page.get("bijoy-panel").hidden, true);
+    });
+    await test("Cancelled preview cannot restore output", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        page.choose("upload-file", file("legacy.docx")); page.get("upload-bijoy").checked = true;
+        const discovery = page.submit("upload-form");
+        page.respond(1, { operation: "e".repeat(64) }); await tick();
+        page.respond(2, { session: "d".repeat(64), format: "DOCX", groups: [{ id: 0, text: "A", truncated: false }] });
+        await discovery;
+        page.get("bijoy-groups").children[0].children[0].checked = true;
+        const preview = page.get("bijoy-preview").click();
+        page.get("bijoy-cancel").click();
+        page.respond(3, { groups: [{ id: 0, original: "A", converted: "বাংলা" }] });
+        await preview;
+        assert.equal(page.get("bijoy-panel").hidden, true);
+        assert.equal(page.get("bijoy-output").textContent, "");
     });
     await test("Locking a pending write records uncertainty and ignores its late success", async () => {
         const page = client(); await page.unlock(); page.choose("upload-file", file()); const pending = page.submit("upload-form");

@@ -10,23 +10,28 @@
     const refreshButton = byId("refresh-documents"), recovery = byId("recovery-panel"), acknowledge = byId("acknowledge-recovery");
     const replacementPanel = byId("replacement-panel"), targetLabel = byId("replacement-target");
     const collection = DocumentUi.mode(document.body.dataset.collectionMode);
-    const choices = collection.mixed ? "TXT, PDF or DOCX" : "TXT";
+    const choices = collection.doc ? "TXT, PDF, DOCX or DOC" : collection.mixed ? "TXT, PDF or DOCX" : "TXT";
     const MAX_BYTES = 1024 * 1024;
     let token = null, unlocked = false, busy = false, generation = 0, controller = null;
     let names = [], inventoryReady = false, target = null, uncertain = false, pendingMutation = false;
     let actionButtons = [];
+    let bijoySession = null;
+    let bijoyDiscovering = false;
+    let discoveryReservation = null;
 
     byId("manager-collection").textContent = collection.label;
     uploadFile.accept = collection.accept;
     replacementFile.accept = collection.accept;
     if (collection.mixed) {
+        byId("upload-bijoy-option").hidden = false;
         byId("upload-label").textContent = "Choose a document";
-        byId("upload-formats").textContent = "One TXT, PDF or DOCX file, up to 1 MiB (1,048,576 bytes). Original bytes are preserved.";
+        byId("upload-formats").textContent = "One " + choices + " file, up to 1 MiB (1,048,576 bytes). Original bytes are preserved.";
     }
 
     function supportedFormat(name) {
         const format = DocumentUi.format(name);
-        return collection.managed && format && (collection.mixed || format.label === "TXT") ? format : undefined;
+        return collection.managed && format && (format.label !== "DOC" || collection.doc)
+            && (collection.mixed || format.label === "TXT") ? format : undefined;
     }
 
     function message(text, state = "initial") {
@@ -45,6 +50,8 @@
         const blocked = !collection.managed || busy || !unlocked || !inventoryReady || uncertain;
         uploadControls.disabled = blocked;
         replaceControls.disabled = blocked;
+        for (const checkbox of byId("bijoy-groups").querySelectorAll("input")) { checkbox.disabled = busy; }
+        for (const id of ["bijoy-preview", "bijoy-save", "bijoy-save-unchanged"]) { byId(id).disabled = busy; }
         for (const button of actionButtons) { button.disabled = blocked; }
         recovery.hidden = !uncertain;
         acknowledge.disabled = busy || !unlocked || !inventoryReady;
@@ -62,11 +69,15 @@
         replacementFile.value = "";
         byId("replacement-selection").textContent = "No file selected.";
         replacementPanel.hidden = true;
+        byId("replacement-bijoy").checked = false;
+        byId("replacement-bijoy-option").hidden = true;
     }
     function lock(text = "Administration locked. Enter the token to unlock again.", focus = true) {
+        cancelBijoy();
         if (pendingMutation) { uncertain = true; }
         generation++;
         if (controller) { controller.abort(); }
+        bijoyDiscovering = false;
         controller = null;
         token = null;
         tokenInput.value = "";
@@ -191,7 +202,7 @@
             message(confirmed + " Inventory could not be refreshed. Use Refresh inventory before another change.", "warning");
             return;
         }
-        const rejected = error instanceof HttpFailure && [400, 404, 409, 413, 415].includes(error.code);
+        const rejected = error instanceof HttpFailure && [400, 404, 409, 413, 415, 422].includes(error.code);
         if (mutation && !rejected) {
             uncertain = true;
             inventoryReady = false;
@@ -199,9 +210,10 @@
         } else if (mutation) {
             const explanations = { 400: "The server rejected the filename or document content. Check the selected " + choices + " file.",
                 404: "The target document no longer exists. Refresh the inventory.",
-                409: "That filename conflicts with an existing document. Refresh the inventory and choose another filename.",
+                409: "The document or selection conflicts with the current collection. Refresh and try again.",
                 413: "A server resource limit was exceeded. Check the file size, extraction limits and collection limits.",
-                415: "The server rejected the media type. Choose a supported " + choices + " file." };
+                415: "The server rejected the media type. Choose a supported " + choices + " file.",
+                422: "Selected text could not be converted. Discover the document again and change the selection." };
             if (error.code === 404 || error.code === 409) { inventoryReady = false; }
             message(explanations[error.code], "error");
         } else {
@@ -227,6 +239,126 @@
         return true;
     }
     function canChange() { return collection.managed && unlocked && !busy && inventoryReady && !uncertain; }
+    function cancelBijoy() {
+        const operation = discoveryReservation;
+        discoveryReservation = null;
+        if (operation && token) {
+            fetch("/admin/bijoy/discovery", { method: "DELETE", headers: {
+                Authorization: "Bearer " + token, "Content-Type": "application/x-www-form-urlencoded"
+            }, body: "session=" + operation, cache: "no-store", credentials: "omit", redirect: "error" }).catch(() => {});
+        }
+        const id = bijoySession;
+        bijoySession = null;
+        byId("bijoy-panel").hidden = true;
+        byId("bijoy-groups").replaceChildren();
+        byId("bijoy-output").replaceChildren();
+        if (id && token) {
+            fetch("/admin/bijoy/session", { method: "DELETE", headers: {
+                Authorization: "Bearer " + token, "Content-Type": "application/x-www-form-urlencoded"
+            }, body: "session=" + id, cache: "no-store", credentials: "omit", redirect: "error" }).catch(() => {});
+        }
+    }
+    async function discoverBijoy(name, file, replace) {
+        bijoyDiscovering = true;
+        const operation = begin("Discovering candidate groups…");
+        const credential = token;
+        let reservation;
+        try {
+            const reserved = await fetch("/admin/bijoy/reservation", { method: "POST",
+                headers: { Authorization: "Bearer " + credential }, cache: "no-store", credentials: "omit", redirect: "error" });
+            if (!reserved.ok) { throw new HttpFailure(reserved.status); }
+            const ticket = await reserved.json();
+            if (!ticket || !/^[0-9a-f]{64}$/.test(ticket.operation)) { throw new Error("Invalid reservation"); }
+            reservation = ticket.operation;
+            if (operation.id !== generation) {
+                fetch("/admin/bijoy/discovery", { method: "DELETE", headers: {
+                    Authorization: "Bearer " + credential, "Content-Type": "application/x-www-form-urlencoded"
+                }, body: "session=" + reservation, cache: "no-store", credentials: "omit", redirect: "error" }).catch(() => {});
+                return;
+            }
+            discoveryReservation = reservation;
+            const query = new URLSearchParams({ name, operation: replace ? "replace" : "add" });
+            const response = await fetch("/admin/bijoy/discover?" + query, { method: "POST",
+                headers: { Authorization: "Bearer " + token, "Content-Type": supportedFormat(name).mime,
+                    "X-Bijoy-Operation": reservation },
+                body: file, signal: controller.signal, cache: "no-store", credentials: "omit", redirect: "error" });
+            if (!response.ok) { throw new HttpFailure(response.status); }
+            const data = await response.json();
+            if (operation.id !== generation) { return; }
+            if (!data || !/^[0-9a-f]{64}$/.test(data.session) || !Array.isArray(data.groups)) { throw new Error("Invalid discovery"); }
+            bijoySession = data.session;
+            discoveryReservation = null;
+            const container = byId("bijoy-groups");
+            container.replaceChildren();
+            for (const group of data.groups) {
+                if (!Number.isInteger(group.id) || typeof group.text !== "string") { throw new Error("Invalid group"); }
+                const label = document.createElement("label"), checkbox = document.createElement("input"), text = document.createElement("span");
+                checkbox.type = "checkbox";
+                checkbox.value = String(group.id);
+                text.textContent = " Group " + (group.id + 1) + ": " + group.text + (group.truncated ? "…" : "");
+                label.append(checkbox, text);
+                container.appendChild(label);
+            }
+            byId("bijoy-description").textContent = data.format + ": " + data.groups.length
+                + " candidate groups. Select only legacy text. Original document bytes are preserved.";
+            byId("bijoy-panel").hidden = false;
+            message("Review the candidate groups before saving.", "success");
+        } catch (error) {
+            if (operation.id === generation) { cancelBijoy(); message("Discovery failed. Check the document and try again.", "error"); }
+        } finally {
+            if (operation.id === generation) { bijoyDiscovering = false; }
+            finish(operation);
+        }
+    }
+    async function bijoyAction(action, unchanged = false) {
+        if (!bijoySession || busy) { return; }
+        const id = bijoySession;
+        const body = new URLSearchParams({ session: id });
+        if (!unchanged) {
+            for (const checkbox of byId("bijoy-groups").querySelectorAll("input:checked")) { body.append("group", checkbox.value); }
+            if (!body.has("group")) { message("Select at least one group or save without conversion.", "error"); return; }
+        }
+        const operation = begin(action === "commit" ? "Saving document…" : "Preparing preview…");
+        if (action === "commit") { pendingMutation = true; bijoySession = null; }
+        try {
+            const response = await fetch("/admin/bijoy/" + action, { method: "POST", headers: {
+                Authorization: "Bearer " + token, "Content-Type": "application/x-www-form-urlencoded"
+            }, body: body.toString(), signal: controller.signal, cache: "no-store", credentials: "omit", redirect: "error" });
+            if (!response.ok) { throw new HttpFailure(response.status); }
+            const data = await response.json();
+            if (operation.id !== generation) { return; }
+            if (action === "preview") {
+                if (!Array.isArray(data.groups)) { throw new Error("Invalid preview"); }
+                const output = byId("bijoy-output");
+                output.replaceChildren();
+                for (const group of data.groups) {
+                    const heading = document.createElement("h3"), original = document.createElement("pre"), converted = document.createElement("pre");
+                    heading.textContent = "Group " + (group.id + 1);
+                    original.textContent = "Original: " + group.original;
+                    converted.textContent = "Converted: " + group.converted;
+                    output.append(heading, original, converted);
+                }
+                message("Review the preview before saving.", "success");
+            } else {
+                if (data.status !== "committed") { throw new Error("Unconfirmed commit"); }
+                pendingMutation = false;
+                cancelBijoy();
+                clearFiles();
+                inventoryReady = false;
+                const inventoryData = await send("GET");
+                if (operation.id !== generation) { return; }
+                render(inventoryData);
+                message("Document saved and searchable. Original bytes are preserved.", "success");
+            }
+        } catch (error) {
+            if (operation.id === generation) {
+                if (action === "commit") { cancelBijoy(); failure(error, true); }
+                else { message(error instanceof HttpFailure && error.code === 422
+                    ? "Selected text contains unresolved conversion. Change the selection."
+                    : "Preview unavailable. Check the selection and discover the document again if needed.", "error"); }
+            }
+        } finally { finish(operation); }
+    }
     async function mutate(method, name, file) {
         if (!canChange()) { return; }
         const operation = begin("Updating the collection and search index…");
@@ -256,6 +388,7 @@
         replacementFile.accept = format.accept;
         byId("replacement-label").textContent = "Choose replacement " + format.label + " file";
         target = name;
+        byId("replacement-bijoy-option").hidden = !["DOC", "DOCX"].includes(format.label);
         targetLabel.textContent = name;
         replacementPanel.hidden = false;
         byId("replacement-heading").focus();
@@ -293,7 +426,10 @@
         event.preventDefault();
         if (!canChange()) { return; }
         const file = uploadFile.files[0];
-        if (validFile(file)) { await mutate("POST", file.name, file); }
+        if (validFile(file)) {
+            if (byId("upload-bijoy").checked && ["DOC", "DOCX"].includes(supportedFormat(file.name).label)) { await discoverBijoy(file.name, file, false); }
+            else { await mutate("POST", file.name, file); }
+        }
     });
     byId("replace-form").addEventListener("submit", async event => {
         event.preventDefault();
@@ -305,16 +441,40 @@
             return;
         }
         if (window.confirm('Replace the contents of "' + target + '" using "' + file.name + '"? The managed filename stays the same.')) {
-            await mutate("PUT", target, file);
+            if (byId("replacement-bijoy").checked && ["DOC", "DOCX"].includes(supportedFormat(target).label)) { await discoverBijoy(target, file, true); }
+            else { await mutate("PUT", target, file); }
         }
     });
     for (const [input, label] of [[uploadFile, "upload-selection"], [replacementFile, "replacement-selection"]]) {
         input.addEventListener("change", () => {
+            if (bijoyDiscovering || (bijoySession && busy)) {
+                generation++;
+                if (controller) { controller.abort(); }
+                controller = null;
+                bijoyDiscovering = false;
+                busy = false;
+                controls();
+            }
+            if (bijoySession || discoveryReservation) { cancelBijoy(); }
             const file = input.files[0];
             byId(label).textContent = file ? file.name + " · " + file.size.toLocaleString() + " bytes" : "No file selected.";
         });
     }
     refreshButton.addEventListener("click", refresh);
+    byId("bijoy-preview").addEventListener("click", () => bijoyAction("preview"));
+    byId("bijoy-save").addEventListener("click", () => bijoyAction("commit"));
+    byId("bijoy-save-unchanged").addEventListener("click", () => bijoyAction("commit", true));
+    byId("bijoy-cancel").addEventListener("click", () => {
+        if (pendingMutation) { uncertain = true; inventoryReady = false; }
+        pendingMutation = false;
+        generation++;
+        if (controller) { controller.abort(); }
+        controller = null;
+        busy = false;
+        cancelBijoy();
+        controls();
+        message("Document selection cancelled.");
+    });
     lockButton.addEventListener("click", () => lock());
     byId("cancel-replacement").addEventListener("click", () => { if (!busy) { cancelReplacement(); refreshButton.focus(); } });
     acknowledge.addEventListener("click", () => {

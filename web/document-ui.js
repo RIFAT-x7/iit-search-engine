@@ -5,7 +5,8 @@ const DocumentUi = (() => {
         ["txt", Object.freeze({ label: "TXT", mime: "text/plain; charset=utf-8", accept: ".txt,text/plain" })],
         ["pdf", Object.freeze({ label: "PDF", mime: "application/pdf", accept: ".pdf,application/pdf" })],
         ["docx", Object.freeze({ label: "DOCX", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" })]
+            accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" })],
+        ["doc", Object.freeze({ label: "DOC", mime: "application/msword", accept: ".doc,application/msword" })]
     ]);
     const labels = new Map([
         ["default", "Fictional text collection"],
@@ -13,6 +14,7 @@ const DocumentUi = (() => {
         ["showcase", "Showcase collection"],
         ["managed", "Managed TXT collection"],
         ["managed-mixed", "Managed TXT, PDF and DOCX collection"],
+        ["managed-bijoy-doc", "Restricted Word document collection"],
         ["lan-admin", "LAN demo collection administration"],
         ["lan-read", "LAN demo collection (read-only)"]
     ]);
@@ -23,10 +25,12 @@ const DocumentUi = (() => {
     }
 
     function mode(value) {
-        const mixed = value === "managed-mixed" || value === "lan-admin";
+        const doc = value === "managed-bijoy-doc";
+        const mixed = doc || value === "managed-mixed" || value === "lan-admin";
         const managed = mixed || value === "managed";
-        return { managed, mixed, label: labels.get(value) ?? "Document collection",
-            accept: managed ? (mixed ? [...formats.values()].map(entry => entry.accept).join(",") : formats.get("txt").accept) : "" };
+        return { managed, mixed, doc, label: labels.get(value) ?? "Document collection",
+            accept: managed ? (mixed ? [...formats.values()].filter(entry => doc || entry.label !== "DOC")
+                .map(entry => entry.accept).join(",") : formats.get("txt").accept) : "" };
     }
 
     async function canonicalText(response) {

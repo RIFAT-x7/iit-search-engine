@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SearchServer {
-    private static final String USAGE = "Usage: SearchServer [--phrase-demo | --showcase | --managed | --managed-mixed]";
+    private static final String USAGE = "Usage: SearchServer [--phrase-demo | --showcase | --managed | --managed-mixed | --managed-bijoy-doc]";
 
     private static final String LAN_USAGE = "LAN usage: SearchServer --managed-lan <private-ipv4> <port>";
     private static final InetSocketAddress LOCAL = new InetSocketAddress("127.0.0.1", 8080);
@@ -37,6 +37,7 @@ public class SearchServer {
     // Package access also permits owned integration tests to close the actual server.
     static RunningServer start(String[] args) throws IOException {
         LanAccess lan = null;
+        boolean bijoyDoc = args.length == 1 && "--managed-bijoy-doc".equals(args[0]);
         String collection;
         if (args.length == 0) {
             collection = "data";
@@ -48,13 +49,15 @@ public class SearchServer {
             collection = "data/managed";
         } else if (args.length == 1 && "--managed-mixed".equals(args[0])) {
             collection = "data/managed-mixed";
+        } else if (bijoyDoc) {
+            collection = "data/managed-bijoy-doc";
         } else if (args.length == 3 && "--managed-lan".equals(args[0])) {
             lan = LanAccess.configure(args[1], args[2]);
             collection = "data/lan-demo";
         } else {
             throw new IllegalArgumentException(USAGE);
         }
-        boolean mixed = lan != null || "data/managed-mixed".equals(collection);
+        boolean mixed = bijoyDoc || lan != null || "data/managed-mixed".equals(collection);
         boolean managed = mixed || "data/managed".equals(collection);
         String token = managed ? System.getenv("IIT_SEARCH_ADMIN_TOKEN") : null;
         if (managed) { AdminDocumentHandler.validateToken(token); }
@@ -64,13 +67,24 @@ public class SearchServer {
         System.setProperty("sun.net.httpserver.maxReqTime", "15");
         System.setProperty("sun.net.httpserver.maxRspTime", "30");
         DocumentStore store = null;
+        LegacyDocAdapter worker = null;
+        AdminDocumentHandler admin = null;
         Listener local = null;
         Listener reader = null;
         try {
             // Run from the repository root so data and the fixed web files resolve correctly.
             SearchEngine engine;
             if (managed) {
-                store = mixed ? DocumentStore.openMixed(Path.of(collection)) : new DocumentStore(Path.of(collection));
+                if (bijoyDoc) {
+                    worker = new LegacyDocAdapter(Path.of(System.getenv("IIT_DOC_WORKER_INSTALL")),
+                            Path.of(System.getenv("IIT_DOC_WORKER_STAGING")),
+                            Path.of(System.getenv("IIT_DOC_WORKER_JAVA")),
+                            Long.parseLong(System.getenv("IIT_DOC_WORKER_JAVA_SIZE")),
+                            System.getenv("IIT_DOC_WORKER_JAVA_SHA256"), System.getenv("IIT_DOC_WORKER_MANIFEST_SHA256"));
+                    store = DocumentStore.openRestrictedDoc(Path.of(collection), DocumentStore.DEFAULT_MAX_DOCUMENT_BYTES, worker);
+                } else {
+                    store = mixed ? DocumentStore.openMixed(Path.of(collection)) : new DocumentStore(Path.of(collection));
+                }
                 engine = store.getSearchEngine();
             } else {
                 engine = new SearchEngine();
@@ -81,6 +95,7 @@ public class SearchServer {
             String collectionMode = switch (collection) {
                 case "data/lan-demo" -> "lan-admin";
                 case "data/managed-mixed" -> "managed-mixed";
+                case "data/managed-bijoy-doc" -> "managed-bijoy-doc";
                 case "data/managed" -> "managed";
                 case "data/phrase_samples" -> "phrase-demo";
                 case "data/showcase" -> "showcase";
@@ -100,10 +115,11 @@ public class SearchServer {
                 reader.server().start();
             }
             if (store != null) {
-                local.server().createContext("/admin/", new AdminDocumentHandler(store, token));
+                admin = new AdminDocumentHandler(store, token, worker);
+                local.server().createContext("/admin/", admin);
             }
 
-            RunningServer running = new RunningServer(local, reader, store);
+            RunningServer running = new RunningServer(local, reader, store, worker, admin);
             if (lan == null) { local.server().start(); }
             running.installShutdownHook();
             System.out.println("Listening on http://127.0.0.1:8080");
@@ -112,8 +128,16 @@ public class SearchServer {
         } catch (IOException | RuntimeException | Error failure) {
             if (reader != null) { reader.abort(); }
             if (local != null) { local.abort(); }
-            if (store != null) {
+            boolean adminClosed = true;
+            if (admin != null) {
+                try { admin.close(); }
+                catch (IOException cleanup) { adminClosed = false; failure.addSuppressed(cleanup); }
+            }
+            if (adminClosed && store != null) {
                 try { store.close(); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+            }
+            if (adminClosed && worker != null) {
+                try { worker.close(); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
             }
             throw failure;
         }
@@ -256,13 +280,18 @@ public class SearchServer {
         private final Listener local;
         private final Listener reader;
         private final DocumentStore store;
+        private final LegacyDocAdapter worker;
+        private final AdminDocumentHandler admin;
         private final AtomicBoolean closed = new AtomicBoolean();
         private Thread shutdownHook;
 
-        private RunningServer(Listener local, Listener reader, DocumentStore store) {
+        private RunningServer(Listener local, Listener reader, DocumentStore store, LegacyDocAdapter worker,
+                              AdminDocumentHandler admin) {
             this.local = local;
             this.reader = reader;
             this.store = store;
+            this.worker = worker;
+            this.admin = admin;
         }
 
         private void installShutdownHook() {
@@ -284,7 +313,11 @@ public class SearchServer {
                 local.workers().shutdownNow();
                 Thread.currentThread().interrupt();
             } finally {
-                try { if (store != null) { store.close(); } }
+                try {
+                    if (admin != null) { admin.close(); }
+                    try { if (store != null) { store.close(); } }
+                    finally { if (worker != null) { worker.close(); } }
+                }
                 finally {
                     if (shutdownHook != null) {
                         try { Runtime.getRuntime().removeShutdownHook(shutdownHook); }

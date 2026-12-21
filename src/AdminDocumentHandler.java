@@ -17,11 +17,17 @@ final class AdminDocumentHandler implements HttpHandler {
     private static final String ALLOW = "GET, POST, PUT, DELETE";
     private final DocumentStore store;
     private final byte[] tokenHash;
+    private final BijoyAdminSession bijoy;
 
     AdminDocumentHandler(DocumentStore store, String token) {
+        this(store, token, null);
+    }
+
+    AdminDocumentHandler(DocumentStore store, String token, LegacyDocAdapter worker) {
         validateToken(token);
         this.store = store;
         tokenHash = digest(token);
+        bijoy = new BijoyAdminSession(store, worker);
     }
 
     // Use a randomly generated URL-safe token of at least 32 characters.
@@ -36,7 +42,9 @@ final class AdminDocumentHandler implements HttpHandler {
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
         exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
         try {
-            if (!"/admin/documents".equals(exchange.getRequestURI().getRawPath())) {
+            String path = exchange.getRequestURI().getRawPath();
+            if (!List.of("/admin/documents", "/admin/bijoy/reservation", "/admin/bijoy/discovery", "/admin/bijoy/discover", "/admin/bijoy/preview",
+                    "/admin/bijoy/commit", "/admin/bijoy/session").contains(path)) {
                 error(exchange, 404, "Unknown route.");
                 return;
             }
@@ -60,6 +68,10 @@ final class AdminDocumentHandler implements HttpHandler {
             if (!List.of("GET", "POST", "PUT", "DELETE").contains(method)) {
                 exchange.getResponseHeaders().set("Allow", ALLOW);
                 error(exchange, 405, "Method is not allowed.");
+                return;
+            }
+            if (!"/admin/documents".equals(path)) {
+                handleBijoy(exchange, path, method);
                 return;
             }
             int responseCode = 200;
@@ -127,6 +139,129 @@ final class AdminDocumentHandler implements HttpHandler {
             SearchServer.sendJson(exchange, responseCode, response);
         } finally {
             exchange.close();
+        }
+    }
+
+    void close() throws IOException { bijoy.close(); }
+
+    private void handleBijoy(HttpExchange exchange, String path, String method) throws IOException {
+        boolean discovery = path.equals("/admin/bijoy/discover");
+        boolean reservation = path.equals("/admin/bijoy/reservation");
+        boolean cancelDiscovery = path.equals("/admin/bijoy/discovery");
+        boolean cancel = path.equals("/admin/bijoy/session") || cancelDiscovery;
+        if (!(cancel ? method.equals("DELETE") : method.equals("POST"))) {
+            error(exchange, 405, "Method is not allowed.");
+            return;
+        }
+        try {
+            if (reservation) {
+                if (exchange.getRequestURI().getRawQuery() != null || exchange.getRequestBody().read() != -1) {
+                    throw new IllegalArgumentException();
+                }
+                SearchServer.sendJson(exchange, 200, "{\"operation\":" + SearchServer.jsonString(bijoy.reserveDiscovery()) + "}");
+                return;
+            }
+            if (discovery) {
+                String query = exchange.getRequestURI().getRawQuery();
+                if (query == null) { throw new IllegalArgumentException(); }
+                int separator = query.lastIndexOf("&operation=");
+                if (separator < 0) { throw new IllegalArgumentException(); }
+                String operation = query.substring(separator + 11);
+                if (!operation.equals("add") && !operation.equals("replace")) { throw new IllegalArgumentException(); }
+                String name = SearchServer.parseDocumentName(query.substring(0, separator));
+                DocumentFormat format = store.validateFilename(name);
+                if (!supportedContentType(singleHeader(exchange, "Content-Type"), format)
+                        || (exchange.getRequestHeaders().containsKey("Content-Encoding")
+                        && !"identity".equalsIgnoreCase(singleHeader(exchange, "Content-Encoding")))) {
+                    error(exchange, 415, "Use the document media type and identity encoding.");
+                    return;
+                }
+                checkContentLength(exchange);
+                String operationId = singleHeader(exchange, "X-Bijoy-Operation");
+                if (operationId == null || !operationId.matches("[0-9a-f]{64}")) { throw new IllegalArgumentException(); }
+                BijoyAdminSession.Discovery result;
+                try (InputStream body = new BoundedBody(exchange.getRequestBody(), store.getMaxDocumentBytes())) {
+                    result = bijoy.discover(operationId, name, operation.equals("replace"), body);
+                }
+                var groups = new java.util.ArrayList<String>();
+                for (int i = 0; i < result.groups().size(); i++) {
+                    String text = result.groups().get(i);
+                    int end = text.offsetByCodePoints(0, Math.min(128, text.codePointCount(0, text.length())));
+                    groups.add("{\"id\":" + i + ",\"text\":" + SearchServer.jsonString(text.substring(0, end))
+                            + ",\"truncated\":" + (end < text.length()) + "}");
+                }
+                String json = "{\"session\":" + SearchServer.jsonString(result.id()) + ",\"format\":"
+                        + SearchServer.jsonString(result.format()) + ",\"expiresSeconds\":300,\"groups\":["
+                        + String.join(",", groups) + "]}";
+                if (json.getBytes(StandardCharsets.UTF_8).length > 262_144) { throw new BodyTooLarge(); }
+                SearchServer.sendJson(exchange, 200, json);
+                return;
+            }
+            if (exchange.getRequestURI().getRawQuery() != null) {
+                throw new IllegalArgumentException();
+            }
+            if (!"application/x-www-form-urlencoded".equalsIgnoreCase(singleHeader(exchange, "Content-Type"))
+                    || (exchange.getRequestHeaders().containsKey("Content-Encoding")
+                    && !"identity".equalsIgnoreCase(singleHeader(exchange, "Content-Encoding")))) {
+                error(exchange, 415, "Use an identity-encoded form.");
+                return;
+            }
+            checkContentLength(exchange);
+            byte[] raw = exchange.getRequestBody().readNBytes(16_385);
+            if (raw.length > 16_384) { throw new BodyTooLarge(); }
+            String form = new String(raw, StandardCharsets.US_ASCII);
+            String id = null;
+            var selected = new java.util.ArrayList<Integer>();
+            for (String field : form.split("&", -1)) {
+                if (field.matches("session=[0-9a-f]{64}") && id == null) { id = field.substring(8); }
+                else if (field.matches("group=(0|[1-9][0-9]{0,2})")) { selected.add(Integer.parseInt(field.substring(6))); }
+                else { throw new IllegalArgumentException(); }
+            }
+            if (id == null || selected.size() > 256) { throw new IllegalArgumentException(); }
+            if (cancel) {
+                if (!selected.isEmpty()) { throw new IllegalArgumentException(); }
+                if (cancelDiscovery) { bijoy.cancelDiscovery(id); }
+                else { bijoy.cancel(id); }
+                SearchServer.sendJson(exchange, 200, "{\"status\":\"cancelled\"}");
+            } else if (path.endsWith("/preview")) {
+                var groups = bijoy.preview(id, selected);
+                var rows = new java.util.ArrayList<String>();
+                for (var group : groups) {
+                    rows.add("{\"id\":" + group.id() + ",\"original\":" + SearchServer.jsonString(group.original())
+                            + ",\"converted\":" + SearchServer.jsonString(group.converted()) + "}");
+                }
+                String json = "{\"groups\":[" + String.join(",", rows) + "]}";
+                if (json.getBytes(StandardCharsets.UTF_8).length > 4_194_304) { throw new BodyTooLarge(); }
+                SearchServer.sendJson(exchange, 200, json);
+            } else {
+                bijoy.commit(id, selected);
+                SearchServer.sendJson(exchange, 200, "{\"status\":\"committed\"}");
+            }
+        } catch (BodyTooLarge oversized) {
+            error(exchange, 413, "A document or preview limit was exceeded.");
+        } catch (FileAlreadyExistsException duplicate) {
+            error(exchange, 409, "A document with that name already exists.");
+        } catch (NoSuchFileException missing) {
+            error(exchange, 404, "The replacement target no longer exists.");
+        } catch (DocumentExtractionException extraction) {
+            switch (extraction.reason()) {
+                case DOCX_CONVERSION_FAILURE, DOC_CONVERSION_FAILURE ->
+                        error(exchange, 422, "Selected text contains unresolved conversion. Change the selection.");
+                case DOC_INVALID_CONVERSION_SELECTION ->
+                        error(exchange, 409, "The document selection is stale. Discover it again.");
+                case DOCX_INPUT_LIMIT, DOCX_ARCHIVE_LIMIT, DOCX_XML_LIMIT, DOCX_TEXT_LIMIT,
+                        DOCX_TOKEN_LIMIT, DOC_INPUT_LIMIT, DOC_TEXT_LIMIT, DOC_TOKEN_LIMIT ->
+                        error(exchange, 413, "Document extraction resource limit exceeded.");
+                case INVALID_DOC, INVALID_DOCX, UNSUPPORTED_DOCX, DOCX_NO_MEANINGFUL_TEXT ->
+                        error(exchange, 400, "Invalid or unsupported document content.");
+                default -> error(exchange, 503, "Conversion is unavailable.");
+            }
+        } catch (IllegalStateException conflict) {
+            error(exchange, 409, "The session is unavailable or expired. Discover the document again.");
+        } catch (IllegalArgumentException invalid) {
+            error(exchange, 400, "Invalid document or selection.");
+        } catch (IOException failure) {
+            error(exchange, 503, "Conversion or storage is unavailable. Check the document and collection.");
         }
     }
 

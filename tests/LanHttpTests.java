@@ -89,6 +89,15 @@ final class LanHttpTests {
                             && call(lan, "/health", "GET", null, null, null, lan).statusCode() == 200);
             check("LAN denies all administrative methods even with a valid local token",
                     denyAdmin(lan, txt));
+            for (String route : List.of("/admin/bijoy/discover?name=x.docx&operation=add",
+                    "/admin/bijoy/reservation", "/admin/bijoy/discovery",
+                    "/admin/bijoy/preview", "/admin/bijoy/commit", "/admin/bijoy/session")) {
+                for (String method : List.of("GET", "POST", "PUT", "DELETE")) {
+                    int status = call(lan, route, method, null, null, TOKEN, lan).statusCode();
+                    if (status != 404) { throw new AssertionError("LAN exposed administrative route " + route); }
+                }
+            }
+            check("LAN denies every Bijoy administrative route and method", true);
             check("LAN public resources are GET-only",
                     call(lan, "/search?q=lantern", "POST", txt, "text/plain", null, null).statusCode() == 405);
             check("Local uploads admit all three original formats",
