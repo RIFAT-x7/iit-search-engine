@@ -21,6 +21,7 @@
     const GROUPS_PER_PAGE = 8;
     let groups = [], selectedGroups = new Set(), groupPage = 0;
     let selectionRevision = 0, previewSelection = null;
+    let rememberedGroups = [], previewInFlight = false;
 
     byId("manager-collection").textContent = collection.label;
     uploadFile.accept = collection.accept;
@@ -55,9 +56,13 @@
         replaceControls.disabled = blocked;
         const reviewBlocked = busy || !bijoySession || uncertain || !inventoryReady;
         for (const checkbox of byId("bijoy-groups").querySelectorAll("input")) { checkbox.disabled = reviewBlocked; }
-        for (const id of ["bijoy-mode", "bijoy-preview", "bijoy-save-unchanged", "bijoy-select-all", "bijoy-clear-all"]) {
+        for (const id of ["bijoy-mode", "bijoy-preview", "bijoy-select-all", "bijoy-clear-all"]) {
             byId(id).disabled = reviewBlocked;
         }
+        const conversion = byId("bijoy-save-unchanged");
+        conversion.hidden = groups.length === 0;
+        conversion.textContent = selectedGroups.size ? "Review without conversion" : "Review with conversion";
+        conversion.disabled = !bijoySession || uncertain || !inventoryReady || (busy && !previewInFlight);
         byId("bijoy-previous").disabled = reviewBlocked || groupPage === 0;
         byId("bijoy-next").disabled = reviewBlocked || (groupPage + 1) * GROUPS_PER_PAGE >= groups.length;
         byId("bijoy-group-preview").disabled = reviewBlocked || !pageGroups().some(group => selectedGroups.has(group.id));
@@ -323,6 +328,8 @@
         byId("bijoy-panel").hidden = true;
         groups = [];
         selectedGroups.clear();
+        rememberedGroups = [];
+        previewInFlight = false;
         groupPage = 0;
         setAdvanced(false);
         selectionChanged();
@@ -402,6 +409,7 @@
         const requested = canonical ? selection : selection.filter(group => visible.has(group));
         if (!canonical && !requested.length) { return; }
         for (const group of requested) { body.append("group", group); }
+        previewInFlight = action === "preview";
         const operation = begin(action === "commit" ? "Saving document…" : "Preparing preview…");
         if (action === "commit") { pendingMutation = true; bijoySession = null; }
         try {
@@ -463,7 +471,10 @@
                     message(errors[code] || "Preview unavailable or incomplete. Retry the preview or cancel the review.", "error");
                 }
             }
-        } finally { finish(operation); }
+        } finally {
+            if (operation.id === generation) { previewInFlight = false; }
+            finish(operation);
+        }
     }
     async function mutate(method, name, file) {
         if (!canChange()) { return; }
@@ -590,7 +601,20 @@
     byId("bijoy-group-preview").addEventListener("click", () => bijoyAction("preview", false));
     byId("bijoy-save").addEventListener("click", () => bijoyAction("commit"));
     byId("bijoy-save-unchanged").addEventListener("click", () => {
-        selectGroups([]);
+        if (!bijoySession || !groups.length || uncertain || !inventoryReady || (busy && !previewInFlight)) { return; }
+        if (busy) {
+            generation++;
+            controller.abort();
+            controller = null;
+            busy = false;
+            previewInFlight = false;
+        }
+        if (selectedGroups.size) {
+            rememberedGroups = selectedIds();
+            selectGroups([]);
+        } else {
+            selectGroups(rememberedGroups.length ? rememberedGroups : groups.map(group => group.id));
+        }
         setAdvanced(false);
         return bijoyAction("preview");
     });

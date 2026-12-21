@@ -84,3 +84,12 @@ Automated backend tests now support a document-wide canonical preview through au
 Extraction is limited to 200,000 UTF-16 code units. The handler checks the actual serialized UTF-8 JSON response against the existing 4 MiB limit and returns HTTP 413 if exceeded. At the extraction limit, worst-case JSON escaping fits within that cap. Responses are complete or rejected, never silently truncated. The server retains no preview cache or retrieval token. Expired, cancelled, consumed, and superseded sessions are rejected.
 
 Focused automated results were preview equivalence 5, session lifecycle and DOC preview 24, administrative HTTP 17, restricted DOC HTTP 4, LAN HTTP 26, and admin browser model 51. All reported native exits were zero. These tests do not establish the 7D.5B headed-browser workflow. Frontend integration and student manual acceptance remain pending.
+
+
+## Phase 7D.5B.2 and 7D.5B.2a acceptance
+
+The student reports all 13 Phase 7D.5B.2 Batch 1 checks passed and all 14 Phase 7D.5B.2a reversible-review checks passed. The latter covered automatic initial conversion, ordinary extraction, direct return to converted review, restoration of all eligible or the exact prior partial selection, fresh canonical previews, immediate save invalidation, rapid switching without obsolete preview restoration, zero-candidate behavior, cancellation without collection mutation, graceful shutdown and port release. These are student-reported headed-browser results.
+
+Automated verification reported for the reversible-review implementation: Admin browser model 58 passed, 0 failed; search browser model 110 passed, 0 failed; JavaScript syntax checks, `git diff --check`, fresh Java compilation and launcher asset verification passed. All reported native exit codes were zero. These automated results are separate from student-operated acceptance.
+
+Batch 1 and reversible review are passed. Integrated Advanced review Batch 2 and every remaining acceptance batch are pending. Mapping distribution clearance remains unresolved. Private fixtures and ignored evidence remain preserved.
