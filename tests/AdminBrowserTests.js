@@ -609,6 +609,52 @@ async function main() {
         assert.equal(container.children[0].children[0].checked, false);
         assert.equal(page.get("bijoy-count").textContent, "18 of 19 selected");
     });
+    await test("512 candidates keep Simple, distant Advanced pages and explicit save compatible", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        const { pending, previewIndex } = await discoverReview(page, candidates(512));
+        const all = candidates(512).map(group => String(group.id));
+        assert.deepEqual(previewForm(page, previewIndex).getAll("group"), all);
+        assert.ok(page.requests[previewIndex].options.body.length < 16_384);
+        page.respond(previewIndex, canonical("All")); await pending;
+        page.get("bijoy-mode").click();
+        assert.equal(page.get("bijoy-page").textContent, "Page 1 of 64");
+        assert.equal(page.get("bijoy-previous").disabled, true);
+        page.get("bijoy-clear-all").click();
+        assert.equal(page.get("bijoy-count").textContent, "0 of 512 selected");
+        page.get("bijoy-select-all").click();
+        assert.equal(page.get("bijoy-count").textContent, "512 of 512 selected");
+        assert.equal(page.get("bijoy-save").disabled, true);
+        const cards = page.get("bijoy-groups");
+        function deselect(offset) {
+            const box = cards.children[offset].children[0];
+            box.checked = false; box.listeners.change();
+        }
+        deselect(1);
+        for (let i = 1; i < 64; i++) { page.get("bijoy-next").click(); }
+        assert.equal(page.get("bijoy-page").textContent, "Page 64 of 64");
+        assert.equal(page.get("bijoy-next").disabled, true);
+        assert.equal(cards.children.length, 8);
+        deselect(6);
+        for (let i = 1; i < 64; i++) { page.get("bijoy-previous").click(); }
+        assert.equal(cards.children[1].children[0].checked, false);
+        const partial = all.filter(id => id !== "1" && id !== "510");
+        const simple = page.get("bijoy-mode").click();
+        assert.deepEqual(previewForm(page, 4).getAll("group"), partial);
+        page.respond(4, canonical("Partial")); await simple;
+        const ordinary = page.get("bijoy-save-unchanged").click();
+        page.respond(5, canonical("Ordinary")); await ordinary;
+        const restored = page.get("bijoy-save-unchanged").click();
+        assert.deepEqual(previewForm(page, 6).getAll("group"), partial);
+        assert.equal(page.get("bijoy-save").disabled, true);
+        page.respond(6, canonical("Restored")); await restored;
+        page.confirm(false); await page.get("bijoy-save").click();
+        assert.equal(page.requests.length, 7);
+        page.confirm(true);
+        const save = page.get("bijoy-save").click();
+        assert.deepEqual(previewForm(page, 7).getAll("group"), partial);
+        page.respond(7, { status: "committed" }); await tick();
+        page.respond(8, { documents: ["legacy.docx"] }); await save;
+    });
     await test("Stale canonical and group responses cannot restore save permission", async () => {
         const page = client("managed-mixed"); await page.unlock();
         const { pending, previewIndex } = await discoverReview(page, candidates(2));

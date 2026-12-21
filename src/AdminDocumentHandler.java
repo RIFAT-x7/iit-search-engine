@@ -14,6 +14,8 @@ import java.util.Locale;
 /** Local administration only. The token belongs in the environment, never a URL or web asset. */
 final class AdminDocumentHandler implements HttpHandler {
     private static final int PREVIEW_RESPONSE_LIMIT = 4 * 1024 * 1024;
+    private static final int DISCOVERY_RESPONSE_LIMIT = 256 * 1024;
+    private static final int DISCOVERY_EXCERPT_CODE_POINTS = 64;
     private static final String ORIGIN = "http://127.0.0.1:8080";
     private static final String ALLOW = "GET, POST, PUT, DELETE";
     private final DocumentStore store;
@@ -181,22 +183,18 @@ final class AdminDocumentHandler implements HttpHandler {
                 checkContentLength(exchange);
                 String operationId = singleHeader(exchange, "X-Bijoy-Operation");
                 if (operationId == null || !operationId.matches("[0-9a-f]{64}")) { throw new IllegalArgumentException(); }
-                BijoyAdminSession.Discovery result;
-                try (InputStream body = new BoundedBody(exchange.getRequestBody(), store.getMaxDocumentBytes())) {
-                    result = bijoy.discover(operationId, name, operation.equals("replace"), body);
+                try {
+                    BijoyAdminSession.Discovery result;
+                    try (InputStream body = new BoundedBody(exchange.getRequestBody(), store.getMaxDocumentBytes())) {
+                        result = bijoy.discover(operationId, name, operation.equals("replace"), body);
+                    }
+                    SearchServer.sendBytes(exchange, discoveryBytes(result), "application/json; charset=utf-8");
+                } catch (IOException failure) {
+                    // Only release this reservation or its published session, even if a newer review exists.
+                    try { bijoy.cancelDiscovery(operationId); }
+                    catch (IllegalStateException alreadyReleased) { }
+                    throw failure;
                 }
-                var groups = new java.util.ArrayList<String>();
-                for (int i = 0; i < result.groups().size(); i++) {
-                    String text = result.groups().get(i);
-                    int end = text.offsetByCodePoints(0, Math.min(128, text.codePointCount(0, text.length())));
-                    groups.add("{\"id\":" + i + ",\"text\":" + SearchServer.jsonString(text.substring(0, end))
-                            + ",\"truncated\":" + (end < text.length()) + "}");
-                }
-                String json = "{\"session\":" + SearchServer.jsonString(result.id()) + ",\"format\":"
-                        + SearchServer.jsonString(result.format()) + ",\"expiresSeconds\":300,\"groups\":["
-                        + String.join(",", groups) + "]}";
-                if (json.getBytes(StandardCharsets.UTF_8).length > 262_144) { throw new BodyTooLarge(); }
-                SearchServer.sendJson(exchange, 200, json);
                 return;
             }
             if (exchange.getRequestURI().getRawQuery() != null) {
@@ -217,11 +215,14 @@ final class AdminDocumentHandler implements HttpHandler {
             var selected = new java.util.ArrayList<Integer>();
             for (String field : form.split("&", -1)) {
                 if (field.matches("session=[0-9a-f]{64}") && id == null) { id = field.substring(8); }
-                else if (field.matches("group=(0|[1-9][0-9]{0,2})")) { selected.add(Integer.parseInt(field.substring(6))); }
+                else if (field.matches("group=(0|[1-9][0-9]{0,2})")) {
+                    if (selected.size() == DocxBijoySelection.MAX_GROUPS) { throw new IllegalArgumentException(); }
+                    selected.add(Integer.parseInt(field.substring(6)));
+                }
                 else if (preview && !canonical && field.equals("view=canonical")) { canonical = true; }
                 else { throw new IllegalArgumentException(); }
             }
-            if (id == null || selected.size() > 256) { throw new IllegalArgumentException(); }
+            if (id == null) { throw new IllegalArgumentException(); }
             if (cancel) {
                 if (!selected.isEmpty()) { throw new IllegalArgumentException(); }
                 if (cancelDiscovery) { bijoy.cancelDiscovery(id); }
@@ -257,6 +258,8 @@ final class AdminDocumentHandler implements HttpHandler {
                         error(exchange, 422, "Selected text contains unresolved conversion. Change the selection.");
                 case DOC_INVALID_CONVERSION_SELECTION ->
                         error(exchange, 409, "The document selection is stale. Discover it again.");
+                case DOCX_CANDIDATE_LIMIT ->
+                        error(exchange, 413, "DOCX exceeds the eligible Bijoy group limit.");
                 case DOCX_INPUT_LIMIT, DOCX_ARCHIVE_LIMIT, DOCX_XML_LIMIT, DOCX_TEXT_LIMIT,
                         DOCX_TOKEN_LIMIT, DOC_INPUT_LIMIT, DOC_TEXT_LIMIT, DOC_TOKEN_LIMIT ->
                         error(exchange, 413, "Document extraction resource limit exceeded.");
@@ -276,6 +279,25 @@ final class AdminDocumentHandler implements HttpHandler {
     static byte[] checkedPreviewBytes(String json) throws IOException {
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > PREVIEW_RESPONSE_LIMIT) { throw new BodyTooLarge(); }
+        return bytes;
+    }
+
+    static byte[] discoveryBytes(BijoyAdminSession.Discovery result) throws IOException {
+        var groups = new java.util.ArrayList<String>();
+        for (int i = 0; i < result.groups().size(); i++) {
+            String text = result.groups().get(i);
+            int end = 0;
+            for (int points = 0; points < DISCOVERY_EXCERPT_CODE_POINTS && end < text.length(); points++) {
+                end += Character.charCount(text.codePointAt(end));
+            }
+            groups.add("{\"id\":" + i + ",\"text\":" + SearchServer.jsonString(text.substring(0, end))
+                    + ",\"truncated\":" + (end < text.length()) + "}");
+        }
+        String json = "{\"session\":" + SearchServer.jsonString(result.id()) + ",\"format\":"
+                + SearchServer.jsonString(result.format()) + ",\"expiresSeconds\":300,\"groups\":["
+                + String.join(",", groups) + "]}";
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > DISCOVERY_RESPONSE_LIMIT) { throw new BodyTooLarge(); }
         return bytes;
     }
 
@@ -316,7 +338,7 @@ final class AdminDocumentHandler implements HttpHandler {
                     INVALID_DOCX, UNSUPPORTED_DOCX, DOCX_NO_MEANINGFUL_TEXT ->
                     error(exchange, 400, "Invalid or unsupported document content.");
             case INPUT_LIMIT, PAGE_LIMIT, TEXT_LIMIT, TOKEN_LIMIT, DOCX_INPUT_LIMIT,
-                    DOCX_ARCHIVE_LIMIT, DOCX_XML_LIMIT, DOCX_TEXT_LIMIT, DOCX_TOKEN_LIMIT ->
+                    DOCX_ARCHIVE_LIMIT, DOCX_XML_LIMIT, DOCX_TEXT_LIMIT, DOCX_TOKEN_LIMIT, DOCX_CANDIDATE_LIMIT ->
                     error(exchange, 413, "Document extraction resource limit exceeded.");
             case PARSER_FAILURE, DOCX_PARSER_FAILURE ->
                     error(exchange, 503, "Document extraction is unavailable.");

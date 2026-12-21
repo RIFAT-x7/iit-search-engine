@@ -13,7 +13,7 @@ import java.util.Objects;
  * Discovery and explicit document-bound group selection for Bijoy 2000 DOCX text.
  */
 final class DocxBijoySelection {
-    static final int MAX_GROUPS = 256;
+    static final int MAX_GROUPS = 512;
     static final String CONVERTER_VERSION = SutonnyMjConverter.MAPPING_VERSION;
     private static final byte[] DOMAIN = ("IIT-DOCX-BIJOY-2000-" + CONVERTER_VERSION)
             .getBytes(StandardCharsets.US_ASCII);
@@ -48,10 +48,13 @@ final class DocxBijoySelection {
         byte[] snapshot = Objects.requireNonNull(document).clone();
         var groups = new ArrayList<String>();
         String original = DocxTextExtractor.extract(snapshot, DocxTextExtractor.LegacyConversion.bijoy2000(group -> {
-            if (groups.size() == MAX_GROUPS) { throw new IllegalArgumentException("Too many eligible groups"); }
-            groups.add(group);
+            // Retain at most one extra group to detect overflow without changing extraction.
+            if (groups.size() <= MAX_GROUPS) { groups.add(group); }
             return false;
         }));
+        if (groups.size() > MAX_GROUPS) {
+            throw new DocumentExtractionException(DocumentExtractionException.Reason.DOCX_CANDIDATE_LIMIT);
+        }
         var digest = digest();
         digest.update(DOMAIN);
         digest.update(ByteBuffer.allocate(4).putInt(snapshot.length).array());

@@ -46,13 +46,13 @@ final class BijoyCapacityBaseline {
         if (restricted) {
             corpus.add(new Workload("doc-control", Files.readAllBytes(Path.of(args[0])), -1, 200, "-", true));
         } else {
-            for (int count : List.of(19, 128, 255, 256, 257, 512, 1024, 4096)) {
+            for (int count : List.of(19, 128, 255, 256, 257, 511, 512, 513, 1024, 4096)) {
                 boolean mixed = count != 19;
                 byte[] input = DocxTextExtractorTests.bijoyCapacityFixture(count, mixed);
                 require(Arrays.equals(input, DocxTextExtractorTests.bijoyCapacityFixture(count, mixed)),
                         "Unstable fixture " + count);
-                corpus.add(new Workload("groups-" + count, input, count, count <= 256 ? 200 : 422,
-                        count <= 256 ? "-" : "DOCX_CONVERSION_FAILURE (candidate cap)"));
+                corpus.add(new Workload("groups-" + count, input, count, count <= 512 ? 200 : 413,
+                        count <= 512 ? "-" : "DOCX_CANDIDATE_LIMIT"));
             }
             for (int delta : List.of(0, 1)) {
                 int units = 200_000 + delta;
@@ -88,6 +88,11 @@ final class BijoyCapacityBaseline {
                     System.err.println(work.name + ": " + failure);
                 }
             }
+            if (!restricted) {
+                var background = corpus.stream().filter(work -> work.name.equals("groups-128")).findFirst().orElseThrow();
+                var target = corpus.stream().filter(work -> work.name.equals("groups-512")).findFirst().orElseThrow();
+                profilePopulated(client, collection, background.input, target.input);
+            }
         }
         try (var files = Files.list(TMP)) {
             require(files.findAny().isEmpty(), "Temporary directory is not empty");
@@ -100,6 +105,23 @@ final class BijoyCapacityBaseline {
             }
         }
         require(failures == 0, failures + " workloads failed");
+    }
+
+    private static void profilePopulated(HttpClient client, Path collection, byte[] background, byte[] target)
+            throws Exception {
+        var seeded = new ArrayList<String>();
+        try {
+            for (int i = 0; i < 12; i++) {
+                String path = "/admin/documents?name=seed-" + i + ".docx";
+                require(send(client, "POST", path, DOCX, background, null).status == 201, "Seed upload failed");
+                seeded.add(path);
+            }
+            profile(client, new Workload("groups-512-populated", target, 512, 200, "-"), collection);
+        } finally {
+            for (String path : seeded) {
+                require(form(client, "DELETE", path, "").status == 200, "Seed cleanup failed");
+            }
+        }
     }
 
     private static String longText(int units) {
@@ -134,12 +156,12 @@ final class BijoyCapacityBaseline {
                         })).length();
                         observed = count[0];
                         require(observed == work.groups, "Unexpected extractor group count " + observed);
-                        if (work.status == 422) {
+                        if (work.reason.equals("DOCX_CANDIDATE_LIMIT")) {
                             try {
                                 DocxBijoySelection.discover(work.input);
                                 throw new AssertionError("Candidate cap was not enforced");
                             } catch (DocumentExtractionException e) {
-                                require(e.reason() == DocumentExtractionException.Reason.DOCX_CONVERSION_FAILURE, e.toString());
+                                require(e.reason() == DocumentExtractionException.Reason.DOCX_CANDIDATE_LIMIT, e.toString());
                             }
                         }
                     } catch (DocumentExtractionException e) {

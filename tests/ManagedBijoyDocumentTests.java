@@ -55,6 +55,7 @@ final class ManagedBijoyDocumentTests {
             }
         });
         System.out.println("PASS managed ingestion, Unicode retrieval, rebuild, persistence and explicit replacement");
+        expandedMetadata();
 
         inCollection(root -> {
             seed(root, original, selection);
@@ -131,6 +132,58 @@ final class ManagedBijoyDocumentTests {
             expect(IOException.class, () -> DocumentStore.openMixed(root));
         });
         System.out.println("PASS stale, malformed, incompatible and missing stored metadata fail closed");
+    }
+
+    private static void expandedMetadata() throws Exception {
+        byte[] original = DocxTextExtractorTests.bijoyCapacityFixture(512, true);
+        byte[] replacement = DocxTextExtractorTests.bijoyCapacityFixture(512, false);
+        var ids = java.util.stream.IntStream.range(0, 512).boxed().toList();
+        var all = new DocxBijoySelection.Selection(DocxBijoySelection.discover(original).binding(),
+                DocxBijoySelection.CONVERTER_VERSION, ids);
+        var partial = new DocxBijoySelection.Selection(DocxBijoySelection.discover(replacement).binding(),
+                DocxBijoySelection.CONVERTER_VERSION, List.of(511));
+        String canonical = DocxBijoySelection.extract(original, all);
+        String changed = DocxBijoySelection.extract(replacement, partial);
+        inCollection(root -> {
+            try (var store = DocumentStore.openMixed(root)) {
+                store.addBijoyDocx(NAME, original, all);
+                store.reload();
+                verify(store, original, canonical);
+            }
+            try (var store = DocumentStore.openMixed(root);
+                 var review = new BijoyAdminSession(store, null)) {
+                verify(store, original, canonical);
+                var found = review.discover(NAME, true, new java.io.ByteArrayInputStream(replacement));
+                check(review.previewCanonical(found.id(), partial.groups()).equals(changed), "replacement preview");
+                review.commit(found.id(), partial.groups());
+                verify(store, replacement, changed);
+            }
+            try (var store = DocumentStore.openMixed(root)) {
+                verify(store, replacement, changed);
+                store.delete(NAME);
+                store.reload();
+                check(store.listDocumentNames().isEmpty(), "expanded metadata deletion");
+            }
+        });
+        var settings = new java.util.TreeMap<String, ManagedBijoyMetadata.Selection>();
+        for (int i = 0; i < 100; i++) {
+            String suffix = i + ".docx";
+            settings.put("\u0985".repeat(255 - suffix.length()) + suffix, all);
+        }
+        var journal = new ManagedBijoyMetadata.Pending(settings.firstKey(), "a".repeat(64), "b".repeat(64), all);
+        var state = new ManagedBijoyMetadata.State(settings, journal);
+        byte[] encoded = ManagedBijoyMetadata.encode(state);
+        check(ManagedBijoyMetadata.decode(encoded).equals(state), "maximum DOCX metadata round trip");
+        var ranges = java.util.stream.IntStream.range(0, 257)
+                .mapToObj(i -> new edu.du.iit.spl1.docworker.protocol.BijoyRequest.Group(i, i + 1)).toList();
+        var legacy = new edu.du.iit.spl1.docworker.protocol.BijoyRequest.Selection("a".repeat(64),
+                ranges.subList(0, 256));
+        check(edu.du.iit.spl1.docworker.protocol.BijoyRequest.Selection.readDiscovery(legacy.discoveryPayload())
+                .equals(legacy), "256 DOC ranges accepted");
+        expect(IllegalArgumentException.class, () ->
+                new edu.du.iit.spl1.docworker.protocol.BijoyRequest.Selection("a".repeat(64), ranges));
+        System.out.println("PASS expanded DOCX reload, restart, replacement and metadata budget (" + encoded.length
+                + " bytes), plus unchanged DOC range limit");
     }
 
     private static DocxBijoySelection.Selection select(byte[] bytes) throws IOException {

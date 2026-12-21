@@ -17,6 +17,7 @@ final class DocumentExtractionException extends IOException {
         DOCX_XML_LIMIT("DOCX exceeds an XML resource limit."),
         DOCX_TEXT_LIMIT("DOCX exceeds the extracted text limit."),
         DOCX_TOKEN_LIMIT("DOCX exceeds the token position limit."),
+        DOCX_CANDIDATE_LIMIT("DOCX exceeds the eligible Bijoy group limit."),
         DOCX_NO_MEANINGFUL_TEXT("DOCX contains no meaningful machine-readable text."),
         DOCX_PARSER_FAILURE("DOCX text extraction or resource cleanup failed."),
         DOCX_CONVERSION_FAILURE("Selected DOCX text could not be converted without unresolved characters or sequences."),

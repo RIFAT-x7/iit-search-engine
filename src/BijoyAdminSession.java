@@ -299,7 +299,8 @@ final class BijoyAdminSession implements AutoCloseable {
     }
 
     private static void validate(Session value, List<Integer> selected) {
-        if (selected.isEmpty() || selected.size() > 256) { throw new IllegalArgumentException("Selection required"); }
+        int limit = value.format() == DocumentFormat.DOCX ? DocxBijoySelection.MAX_GROUPS : BijoyRequest.MAX_GROUPS;
+        if (selected.isEmpty() || selected.size() > limit) { throw new IllegalArgumentException("Invalid selection size"); }
         int previous = -1;
         for (int index : selected) {
             if (index <= previous || index >= value.groups().size()) { throw new IllegalArgumentException("Invalid group"); }

@@ -86,7 +86,72 @@ final class BijoyAdminHttpTests {
                 throw new AssertionError("Oversized serialized preview accepted");
             } catch (java.io.IOException expectedLimit) { }
             System.out.println("Bijoy HTTP: 17 checks passed");
+            expectStatus(200, "DELETE", "/admin/bijoy/session", "session=" + longSession.group(1));
+            expandedSelection();
         }
+        discoveryBudget();
+    }
+
+    private static void expandedSelection() throws Exception {
+        var reserve = send("POST", "/admin/bijoy/reservation", new byte[0], MIME, true);
+        String operation = identifier(reserve, "operation");
+        byte[] document = DocxTextExtractorTests.bijoyCapacityFixture(512, true);
+        var found = sendDiscovery("/admin/bijoy/discover?name=expanded.docx&operation=add", document, operation);
+        String session = identifier(found, "session");
+        if (!found.body().contains("\"id\":511,")) { throw new AssertionError("Missing last group"); }
+        String form = "session=" + session;
+        for (String invalid : new String[]{"&group=512", "&group=511&group=511", "&group=511&group=0",
+                "&group=051", "&group=1000", "&group=0".repeat(513)}) {
+            expectStatus(400, "POST", "/admin/bijoy/preview", form + "&view=canonical" + invalid);
+        }
+        expectStatus(413, "POST", "/admin/bijoy/preview", form + "&view=canonical" + "&group=0".repeat(2_100));
+        String partial = form + "&group=0&group=511";
+        var preview = expectStatus(200, "POST", "/admin/bijoy/preview", partial + "&view=canonical");
+        var discovery = DocxBijoySelection.discover(document);
+        var selection = new DocxBijoySelection.Selection(discovery.binding(), DocxBijoySelection.CONVERTER_VERSION,
+                java.util.List.of(0, 511));
+        String expected = SearchServer.jsonString(DocxBijoySelection.extract(document, selection));
+        if (!preview.body().endsWith(",\"complete\":true,\"text\":" + expected + "}")) {
+            throw new AssertionError("Partial selection at group 511 differs");
+        }
+        expectStatus(200, "DELETE", "/admin/bijoy/session", form);
+        expectStatus(409, "POST", "/admin/bijoy/preview", partial + "&view=canonical");
+        System.out.println("Expanded HTTP selection, form budget and cancellation passed");
+    }
+
+    private static String identifier(HttpResponse<String> response, String field) {
+        var match = Pattern.compile("\"" + field + "\":\"([0-9a-f]{64})\"").matcher(response.body());
+        if (response.statusCode() != 200 || !match.find()) { throw new AssertionError(response.body()); }
+        return match.group(1);
+    }
+
+    private static HttpResponse<String> expectStatus(int expected, String method, String path, String form) throws Exception {
+        var response = send(method, path, form.getBytes(StandardCharsets.US_ASCII),
+                "application/x-www-form-urlencoded", true);
+        if (response.statusCode() != expected) { throw new AssertionError(expected + " expected: " + response.body()); }
+        return response;
+    }
+
+    private static void discoveryBudget() throws Exception {
+        String id = "a".repeat(64);
+        String boundary = "a".repeat(63) + "\ud83d\ude00";
+        var discovery = new BijoyAdminSession.Discovery(id, "DOCX", java.util.List.of(boundary, boundary + "b"));
+        String json = new String(AdminDocumentHandler.discoveryBytes(discovery), StandardCharsets.UTF_8);
+        for (boolean truncated : new boolean[]{false, true}) {
+            if (!json.contains("\"text\":" + SearchServer.jsonString(boundary) + ",\"truncated\":" + truncated)) {
+                throw new AssertionError("Excerpt split or truncation flag incorrect");
+            }
+        }
+        String maxEscape = "\u0001".repeat(65);
+        byte[] worst = AdminDocumentHandler.discoveryBytes(new BijoyAdminSession.Discovery(id, "DOCX",
+                java.util.Collections.nCopies(512, maxEscape)));
+        if (worst.length >= 262_144) { throw new AssertionError("512 excerpts exceed the discovery budget"); }
+        try {
+            AdminDocumentHandler.discoveryBytes(new BijoyAdminSession.Discovery(id, "DOCX",
+                    java.util.Collections.nCopies(700, maxEscape)));
+            throw new AssertionError("Oversized discovery response accepted");
+        } catch (java.io.IOException expectedLimit) { }
+        System.out.println("Discovery serialization passed Unicode and cap checks, worst-case legal shape: " + worst.length + " bytes");
     }
 
     private static HttpResponse<String> sendDiscovery(String path, byte[] body, String operation) throws Exception {
