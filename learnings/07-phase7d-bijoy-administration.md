@@ -31,3 +31,11 @@ Phase 7D.5A adds Select All and Clear All across the full discovered set, indivi
 3. Why does preserving original bytes not mean indexing those bytes directly?
 4. What does a process boundary protect, and why is it not a complete sandbox?
 5. What did ProcMon prove about one failure, and what did it not prove?
+
+## Document-wide canonical preview contract
+
+The authenticated preview route has two request modes. A form request with `view=canonical` and the active `session` plus selected `group` values returns `previewId`, `complete: true`, and the full canonical extracted `text`. Without `view=canonical`, the route retains the per-group original and converted preview used for granular review. The canonical response is produced by the same extraction and conversion path as indexing. It is not assembled by joining group strings.
+
+The extractor accepts at most 200,000 UTF-16 code units. JSON escaping can use up to six ASCII bytes per code unit for control characters. The handler still measures the serialized response as UTF-8 bytes and enforces the 4 MiB cap, returning HTTP 413 above it. It returns complete text or an error and does not truncate. `previewId` identifies the returned response. Session identifiers, exact uploaded bytes and selected groups bind each request. Expired, cancelled, consumed or superseded sessions fail. The server stores no canonical preview cache or continuation token. Preview does not mutate the collection.
+
+Focused automated verification reported 5 preview-equivalence, 24 session/DOC, 17 administrative HTTP, 4 restricted DOC HTTP, 26 LAN HTTP and 51 admin-browser checks. All native exits were zero. Frontend use of canonical mode and headed-browser acceptance remain pending for Phase 7D.5B.2.

@@ -179,47 +179,67 @@ final class BijoyAdminSession implements AutoCloseable {
     }
 
     List<Group> preview(String id, List<Integer> selected) throws IOException {
+        return preview(id, selected, false).groups();
+    }
+
+    String previewCanonical(String id, List<Integer> selected) throws IOException {
+        return preview(id, selected, true).text();
+    }
+
+    private record Preview(String text, List<Group> groups) {}
+
+    private Preview preview(String id, List<Integer> selected, boolean canonicalOnly) throws IOException {
         Session value = claim(id, false);
         try {
             previewHook.run();
-            validate(value, selected);
-            String authoritative;
-            if (value.format() == DocumentFormat.DOCX) {
-                authoritative = DocxBijoySelection.extract(value.bytes(), new DocxBijoySelection.Selection(value.binding(),
-                        DocxBijoySelection.CONVERTER_VERSION, selected));
-            } else {
-                authoritative = worker.extractBijoy(value.bytes(), docSelection(value, selected));
-            }
-            var result = new ArrayList<Group>();
-            var converter = new SutonnyMjConverter();
-            for (int index : selected) {
-                String original = value.groups().get(index);
-                var converted = converter.convert(original, 0, original.length(), LegacyEncoding.BIJOY_2000);
-                if (!converted.issues().isEmpty()) { throw new IOException("Conversion unresolved"); }
-                result.add(new Group(index, original, converted.text()));
-            }
-            String reconstructed;
-            if (value.format() == DocumentFormat.DOC) {
-                String original = worker.extract(value.bytes());
-                var text = new StringBuilder();
-                int offset = 0;
-                for (var group : result) {
-                    var range = value.ranges().get(group.id());
-                    text.append(original, offset, range.start()).append(group.converted());
-                    offset = range.end();
-                }
-                reconstructed = text.append(original, offset, original.length()).toString();
-            } else {
-                reconstructed = reconstructDocxPreview(value.bytes(), selected, result);
-            }
-            requirePreviewMatch(authoritative, reconstructed);
+            if (!canonicalOnly || !selected.isEmpty()) { validate(value, selected); }
+            String authoritative = extractPreview(value, selected);
+            List<Group> groups = canonicalOnly ? List.of() : verifyGroupPreview(value, selected, authoritative);
             synchronized (this) {
                 if (closed || cancelled || clock.getAsLong() - value.expires() >= 0) {
                     throw new IllegalStateException("Session expired or cancelled");
                 }
             }
-            return List.copyOf(result);
+            return new Preview(authoritative, groups);
         } finally { release(); }
+    }
+
+    private String extractPreview(Session value, List<Integer> selected) throws IOException {
+        if (value.format() == DocumentFormat.DOCX) {
+            return selected.isEmpty() ? DocxTextExtractor.extract(value.bytes())
+                    : DocxBijoySelection.extract(value.bytes(), new DocxBijoySelection.Selection(value.binding(),
+                            DocxBijoySelection.CONVERTER_VERSION, selected));
+        }
+        return selected.isEmpty() ? worker.extract(value.bytes())
+                : worker.extractBijoy(value.bytes(), docSelection(value, selected));
+    }
+
+    private List<Group> verifyGroupPreview(Session value, List<Integer> selected, String authoritative)
+            throws IOException {
+        var result = new ArrayList<Group>();
+        var converter = new SutonnyMjConverter();
+        for (int index : selected) {
+            String original = value.groups().get(index);
+            var converted = converter.convert(original, 0, original.length(), LegacyEncoding.BIJOY_2000);
+            if (!converted.issues().isEmpty()) { throw new IOException("Conversion unresolved"); }
+            result.add(new Group(index, original, converted.text()));
+        }
+        String reconstructed;
+        if (value.format() == DocumentFormat.DOC) {
+            String original = worker.extract(value.bytes());
+            var text = new StringBuilder();
+            int offset = 0;
+            for (var group : result) {
+                var range = value.ranges().get(group.id());
+                text.append(original, offset, range.start()).append(group.converted());
+                offset = range.end();
+            }
+            reconstructed = text.append(original, offset, original.length()).toString();
+        } else {
+            reconstructed = reconstructDocxPreview(value.bytes(), selected, result);
+        }
+        requirePreviewMatch(authoritative, reconstructed);
+        return List.copyOf(result);
     }
 
     static void requirePreviewMatch(String authoritative, String reconstructed) throws IOException {

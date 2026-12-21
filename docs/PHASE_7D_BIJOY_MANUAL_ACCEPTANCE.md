@@ -76,3 +76,11 @@ Manual partial selection, cancellation, expiry, stale selection, unsupported con
 ## Phase 7D.5A student-operated acceptance
 
 The student reports all 15 checks passed: fresh collection with current web assets; 19 candidates initially unchecked; Select All 19/19; individual deselection 18/19; Clear All 0/19; expand and collapse; wrapping of legacy and Unicode text; desktop, tablet and mobile layout without horizontal page overflow; selection-change preview invalidation; a fresh preview restoring save availability; cancellation without collection mutation; confirmed full conversion; keyword, phrase and reader operation; original-download SHA-256 matching the source; and graceful shutdown with port release. These are student reports, distinct from the previously reported automated browser-model results (51 admin and 110 search checks). Excessive vertical scrolling for large candidate sets remains open.
+
+## Phase 7D.5B.1 backend verification
+
+Automated backend tests now support a document-wide canonical preview through authenticated `POST /admin/bijoy/preview` with `view=canonical`. The response contains a preview identity, `complete: true`, and canonical extracted text. Omitting that field preserves the per-group preview response for advanced review. Both use the current session, uploaded bytes, and submitted group selection. The canonical route uses the same production extraction used for indexing and preserves extracted order and unchanged content.
+
+Extraction is limited to 200,000 UTF-16 code units. The handler checks the actual serialized UTF-8 JSON response against the existing 4 MiB limit and returns HTTP 413 if exceeded. At the extraction limit, worst-case JSON escaping fits within that cap. Responses are complete or rejected, never silently truncated. The server retains no preview cache or retrieval token. Expired, cancelled, consumed, and superseded sessions are rejected.
+
+Focused automated results were preview equivalence 5, session lifecycle and DOC preview 24, administrative HTTP 17, restricted DOC HTTP 4, LAN HTTP 26, and admin browser model 51. All reported native exits were zero. These tests do not establish the 7D.5B headed-browser workflow. Frontend integration and student manual acceptance remain pending.

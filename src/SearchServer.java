@@ -540,7 +540,7 @@ public class SearchServer {
         sendResponse(exchange, status, text, "text/plain; charset=utf-8");
     }
 
-    private static void sendBytes(HttpExchange exchange, byte[] bytes, String contentType) throws IOException {
+    static void sendBytes(HttpExchange exchange, byte[] bytes, String contentType) throws IOException {
         exchange.getResponseHeaders().set("Content-Type", contentType);
         // HttpServer uses response length 0 for chunking; -1 correctly represents an empty file.
         if (bytes.length == 0) {

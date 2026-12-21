@@ -13,6 +13,7 @@ import java.util.Locale;
 
 /** Local administration only. The token belongs in the environment, never a URL or web asset. */
 final class AdminDocumentHandler implements HttpHandler {
+    private static final int PREVIEW_RESPONSE_LIMIT = 4 * 1024 * 1024;
     private static final String ORIGIN = "http://127.0.0.1:8080";
     private static final String ALLOW = "GET, POST, PUT, DELETE";
     private final DocumentStore store;
@@ -149,6 +150,7 @@ final class AdminDocumentHandler implements HttpHandler {
         boolean reservation = path.equals("/admin/bijoy/reservation");
         boolean cancelDiscovery = path.equals("/admin/bijoy/discovery");
         boolean cancel = path.equals("/admin/bijoy/session") || cancelDiscovery;
+        boolean preview = path.equals("/admin/bijoy/preview");
         if (!(cancel ? method.equals("DELETE") : method.equals("POST"))) {
             error(exchange, 405, "Method is not allowed.");
             return;
@@ -211,10 +213,12 @@ final class AdminDocumentHandler implements HttpHandler {
             if (raw.length > 16_384) { throw new BodyTooLarge(); }
             String form = new String(raw, StandardCharsets.US_ASCII);
             String id = null;
+            boolean canonical = false;
             var selected = new java.util.ArrayList<Integer>();
             for (String field : form.split("&", -1)) {
                 if (field.matches("session=[0-9a-f]{64}") && id == null) { id = field.substring(8); }
                 else if (field.matches("group=(0|[1-9][0-9]{0,2})")) { selected.add(Integer.parseInt(field.substring(6))); }
+                else if (preview && !canonical && field.equals("view=canonical")) { canonical = true; }
                 else { throw new IllegalArgumentException(); }
             }
             if (id == null || selected.size() > 256) { throw new IllegalArgumentException(); }
@@ -223,7 +227,12 @@ final class AdminDocumentHandler implements HttpHandler {
                 if (cancelDiscovery) { bijoy.cancelDiscovery(id); }
                 else { bijoy.cancel(id); }
                 SearchServer.sendJson(exchange, 200, "{\"status\":\"cancelled\"}");
-            } else if (path.endsWith("/preview")) {
+            } else if (canonical) {
+                String text = bijoy.previewCanonical(id, selected);
+                String json = "{\"previewId\":\"" + java.util.UUID.randomUUID()
+                        + "\",\"complete\":true,\"text\":" + SearchServer.jsonString(text) + "}";
+                SearchServer.sendBytes(exchange, checkedPreviewBytes(json), "application/json; charset=utf-8");
+            } else if (preview) {
                 var groups = bijoy.preview(id, selected);
                 var rows = new java.util.ArrayList<String>();
                 for (var group : groups) {
@@ -231,8 +240,7 @@ final class AdminDocumentHandler implements HttpHandler {
                             + ",\"converted\":" + SearchServer.jsonString(group.converted()) + "}");
                 }
                 String json = "{\"groups\":[" + String.join(",", rows) + "]}";
-                if (json.getBytes(StandardCharsets.UTF_8).length > 4_194_304) { throw new BodyTooLarge(); }
-                SearchServer.sendJson(exchange, 200, json);
+                SearchServer.sendBytes(exchange, checkedPreviewBytes(json), "application/json; charset=utf-8");
             } else {
                 bijoy.commit(id, selected);
                 SearchServer.sendJson(exchange, 200, "{\"status\":\"committed\"}");
@@ -263,6 +271,12 @@ final class AdminDocumentHandler implements HttpHandler {
         } catch (IOException failure) {
             error(exchange, 503, "Conversion or storage is unavailable. Check the document and collection.");
         }
+    }
+
+    static byte[] checkedPreviewBytes(String json) throws IOException {
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > PREVIEW_RESPONSE_LIMIT) { throw new BodyTooLarge(); }
+        return bytes;
     }
 
     private boolean authorized(HttpExchange exchange) {

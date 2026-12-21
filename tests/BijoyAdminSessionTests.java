@@ -99,10 +99,12 @@ final class BijoyAdminSessionTests {
             } catch (IllegalStateException expected) { }
             var next = session.discover("other.docx", false, new ByteArrayInputStream(original));
             session.cancel(next.id());
+            var current = session.discover("current.docx", false, new ByteArrayInputStream(original));
             try {
-                session.preview(next.id(), List.of(0));
-                throw new AssertionError("Cancelled session accepted");
+                session.previewCanonical(next.id(), List.of(0));
+                throw new AssertionError("Superseded session accepted");
             } catch (IllegalStateException expected) { }
+            session.cancel(current.id());
             System.out.println("Bijoy session: 8 checks passed");
         }
         Path second = Files.createTempDirectory("bijoy-admin-expiry-").toRealPath();
@@ -111,7 +113,7 @@ final class BijoyAdminSessionTests {
             var found = session.discover("legacy.docx", false, new ByteArrayInputStream(original));
             time.set(java.util.concurrent.TimeUnit.MINUTES.toNanos(5));
             try {
-                session.preview(found.id(), List.of(0));
+                session.previewCanonical(found.id(), List.of(0));
                 throw new AssertionError("Expired session accepted");
             } catch (IllegalStateException expected) { }
             System.out.println("Bijoy session expiry: 1 check passed");
@@ -161,7 +163,7 @@ final class BijoyAdminSessionTests {
         };
         try (var store = DocumentStore.openMixed(fourth); var session = new BijoyAdminSession(store, null, () -> 0, gate)) {
             var found = session.discover("preview.docx", false, new ByteArrayInputStream(original));
-            var pending = new java.util.concurrent.FutureTask<>(() -> session.preview(found.id(), List.of(0)));
+            var pending = new java.util.concurrent.FutureTask<>(() -> session.previewCanonical(found.id(), List.of(0)));
             Thread.ofPlatform().daemon().start(pending);
             try {
                 if (!entered.await(15, java.util.concurrent.TimeUnit.SECONDS)) { throw new AssertionError("Preview did not reach gate"); }
@@ -169,10 +171,15 @@ final class BijoyAdminSessionTests {
                     session.discover("other.docx", false, new ByteArrayInputStream(original));
                     throw new AssertionError("Concurrent upload during preview accepted");
                 } catch (IllegalStateException expected) { }
+                session.cancel(found.id());
             } finally { release.countDown(); }
-            pending.get(10, java.util.concurrent.TimeUnit.SECONDS);
-            session.cancel(found.id());
-            System.out.println("Bijoy in-flight preview: 1 check passed");
+            try {
+                pending.get(10, java.util.concurrent.TimeUnit.SECONDS);
+                throw new AssertionError("Cancelled canonical preview returned text");
+            } catch (java.util.concurrent.ExecutionException expected) {
+                if (!(expected.getCause() instanceof IllegalStateException)) { throw expected; }
+            }
+            System.out.println("Bijoy in-flight preview: 2 checks passed");
         }
         if (args.length == 6) {
             byte[] doc = Files.readAllBytes(Path.of(args[5]));
@@ -185,12 +192,19 @@ final class BijoyAdminSessionTests {
                 var found = session.discover("legacy.doc", false, new ByteArrayInputStream(doc));
                 if (found.groups().size() < 2) { throw new AssertionError("Expected multiple genuine groups"); }
                 var preview = session.preview(found.id(), List.of(1));
+                String canonical = session.previewCanonical(found.id(), List.of(1));
+                var all = java.util.stream.IntStream.range(0, found.groups().size()).boxed().toList();
+                String full = session.previewCanonical(found.id(), all);
+                if (full.equals(canonical) || !full.contains("সর্বোচ্চ")) {
+                    throw new AssertionError("Full genuine DOC preview did not convert all groups");
+                }
                 if (preview.size() != 1 || !store.listDocumentNames().isEmpty()) { throw new AssertionError("DOC preview"); }
                 session.commit(found.id(), List.of(1));
-                if (!Arrays.equals(doc, store.getSearchEngine().getIndexedDocumentBytes("legacy.doc"))) {
-                    throw new AssertionError("DOC bytes changed");
+                if (!Arrays.equals(doc, store.getSearchEngine().getIndexedDocumentBytes("legacy.doc"))
+                        || !canonical.equals(store.getSearchEngine().findIndexedContent("legacy.doc").extractedText())) {
+                    throw new AssertionError("DOC bytes changed or canonical preview differs");
                 }
-                System.out.println("Genuine DOC partial selection: 3 checks passed");
+                System.out.println("Genuine DOC preview and partial selection: 4 checks passed");
             }
         }
     }

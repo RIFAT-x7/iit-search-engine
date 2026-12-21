@@ -41,8 +41,20 @@ final class BijoyAdminHttpTests {
             if (send("POST", "/admin/bijoy/preview", invalid, type, true).statusCode() != 400) { throw new AssertionError("Invalid group accepted"); }
             var preview = send("POST", "/admin/bijoy/preview", selected, type, true);
             if (preview.statusCode() != 200 || !preview.body().contains("converted")) { throw new AssertionError("Preview failed"); }
+            byte[] canonicalForm = (form + "&view=canonical").getBytes(StandardCharsets.US_ASCII);
+            var canonical = send("POST", "/admin/bijoy/preview", canonicalForm, type, true);
+            var selection = new DocxBijoySelection.Selection(DocxBijoySelection.discover(input).binding(),
+                    DocxBijoySelection.CONVERTER_VERSION, java.util.List.of(0));
+            String expected = SearchServer.jsonString(DocxBijoySelection.extract(input, selection));
+            if (canonical.statusCode() != 200 || !canonical.body().endsWith(",\"complete\":true,\"text\":" + expected + "}")
+                    || send("POST", "/admin/bijoy/preview", canonicalForm, type, false).statusCode() != 401) {
+                throw new AssertionError("Canonical preview contract or authentication failed");
+            }
             if (send("POST", "/admin/bijoy/commit", selected, type, true).statusCode() != 200) { throw new AssertionError("Commit failed"); }
             if (send("POST", "/admin/bijoy/commit", selected, type, true).statusCode() != 409) { throw new AssertionError("Replay accepted"); }
+            if (send("POST", "/admin/bijoy/preview", canonicalForm, type, true).statusCode() != 409) {
+                throw new AssertionError("Consumed preview accepted");
+            }
             if (send("DELETE", "/admin/bijoy/session", ("session=" + matcher.group(1)).getBytes(StandardCharsets.US_ASCII), type, true).statusCode() != 409) {
                 throw new AssertionError("Consumed session cancelled");
             }
@@ -61,7 +73,19 @@ final class BijoyAdminHttpTests {
             if (longPreview.statusCode() != 200 || !longPreview.body().contains("Avwg ".repeat(40))) {
                 throw new AssertionError("Preview used truncated discovery text");
             }
-            System.out.println("Bijoy HTTP: 13 checks passed");
+            String escaped = SearchServer.jsonString("বাংলা😀\"\n\u0001");
+            int filler = (4 * 1024 * 1024) - escaped.getBytes(StandardCharsets.UTF_8).length;
+            String exact = escaped.substring(0, escaped.length() - 1) + "a".repeat(filler) + "\"";
+            byte[] encoded = AdminDocumentHandler.checkedPreviewBytes(exact);
+            if (encoded.length != 4 * 1024 * 1024
+                    || !new String(encoded, StandardCharsets.UTF_8).startsWith("\"বাংলা😀\\\"\\n\\u0001")) {
+                throw new AssertionError("Preview byte accounting or Unicode changed");
+            }
+            try {
+                AdminDocumentHandler.checkedPreviewBytes(exact.substring(0, exact.length() - 1) + "a\"");
+                throw new AssertionError("Oversized serialized preview accepted");
+            } catch (java.io.IOException expectedLimit) { }
+            System.out.println("Bijoy HTTP: 17 checks passed");
         }
     }
 
