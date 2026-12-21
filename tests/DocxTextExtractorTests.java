@@ -857,6 +857,30 @@ final class DocxTextExtractorTests {
                 + fontRun(OTHER_FONT, " English বাংলা") + "</w:p>").parts);
     }
 
+    static byte[] bijoyCapacityFixture(int paragraphs, boolean mixed) throws IOException {
+        var body = new StringBuilder();
+        if (mixed) { body.append(p("Synthetic institutional notice")); }
+        for (int i = 0; i < paragraphs; i++) {
+            body.append("<w:p>").append(fontRun(LEGACY_FONT, "Avwg eB cwo|"));
+            if (mixed) {
+                body.append(fontRun(OTHER_FONT, " বাংলা English section " + (i + 1)));
+            }
+            body.append("</w:p>");
+        }
+        return zip(fixture(body.toString()).parts);
+    }
+
+    static byte[] capacityPaddedFixture(int size, boolean stored) throws IOException {
+        var f = fixture(p("Synthetic notice"));
+        String pic = "word/media/padding.png";
+        if (stored) {
+            f.parts.put(pic, paddedPng(32));
+            size += 32 - zip(f.parts, Set.of(pic)).length;
+        }
+        f.parts.put(pic, paddedPng(size));
+        return zip(f.parts, stored ? Set.of(pic) : Set.of());
+    }
+
     static byte[] bijoyPreviewFixture(String first, String second) throws IOException {
         return zip(fixture("<w:p>" + fontRun(LEGACY_FONT, first.substring(0, 2))
                 + fontRun(LEGACY_FONT + "<w:b/>", first.substring(2))
