@@ -16,16 +16,29 @@ and three Windows symlink skips. The student separately confirmed all 17
 headed Edge checks, including native uploads, byte-exact downloads and restart
 persistence. See the [final runbook](docs/PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md).
 
+## Current Phase 7D continuation
+
+Phase 7A/7B Unicode search and Phase 7C restricted Bijoy ingestion are implemented locally; Phase 7D browser acceptance has student-reported seven-document coverage, with outstanding cases in the [acceptance record](docs/PHASE_7D_BIJOY_MANUAL_ACCEPTANCE.md). The following work is planned, not implemented:
+
+- **7D.5A:** responsive layout, wrapped preview and bulk selection.
+- **7D.5B:** assisted conversion with explicit confirmation and optional granular review.
+- **7D.5C:** large-document usability and bounded resource-limit evaluation.
+- **7D.6:** remaining acceptance, full offline regression and closure.
+- **7E:** legacy Bijoy query support over the canonical Unicode index.
+- **7F:** Bengali PDF acceptance and extraction improvements.
+- Subsequently: physical LAN integration and acceptance, OCR, and separately approved institutional deployment readiness.
+
+Preserve local-only administration, read-only LAN, restricted DOC admission and earlier deferred security and acceptance requirements. Mapping provenance and distribution clearance remain unresolved.
 ## Remaining post-midterm milestones
 
-The student has prioritized physical multi-computer networking before Phase 7.
+The following table retains the historical milestone grouping; the current continuation above supersedes its earlier ordering.
 Phase numbers retain their place in the post-midterm roadmap. The later IIT
 and university hall office use cases depend on approved security and
 document-access policies.
 
 | Phase | Status and scope |
 | --- | --- |
-| 7 — Bangla Unicode/Bijoy | Deferred while networking is prioritized. Evaluate Bangla tokenization, Unicode indexing and conversion from legacy Bijoy input separately. |
+| 7 — Bangla Unicode/Bijoy | Unicode search and restricted explicit document conversion implemented; browser improvements and acceptance remain as listed above. |
 | 8 — LAN and practical security | Phase 8A implements a private-interface, read-only LAN listener and keeps administration on the hosting desktop. Three-device acceptance is pending. Later practical access controls and institutional deployment require separate approval. |
 | 9 — OCR and images | Planned separately. Evaluate image-based text recognition and ingestion, including scanned PDFs, after defining the accepted scope. |
 | 10 — Final acceptance | Overall SPL-1 final acceptance after the remaining milestones and their scoped verification. |

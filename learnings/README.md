@@ -69,6 +69,9 @@ assistance and should be read alongside the source code.
     Explicit conversion, isolated DOC extraction, managed recovery, evidence,
     security boundaries and questions for practice.
 
+19. [Phase 7D: Bijoy administration](07-phase7d-bijoy-administration.md) —
+    Explicit discovery, verified preview, restricted worker operation and acceptance evidence.
+
 **Current Phase 6F record:** 975 fresh offline application passes, zero failures
 and three Windows symlink skips. The student separately reports 17 successful
 headed Edge checks. The [final runbook](../docs/PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md)

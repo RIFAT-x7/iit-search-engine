@@ -1,0 +1,74 @@
+# Phase 7D local Bijoy acceptance
+
+This checklist is pending student-operated headed-browser acceptance. Use only locally authorized fixtures and a private local collection. Keep the verified worker installation and staging directory outside the collection and protect them and their parent directories from untrusted writes.
+
+The affected-only gate passed in student-operated run `out/phase-7d-2c-b94711f1447c4f7caf8b7fafe9f82ab8/run-0b709934`: managed DOC reported six functional groups, exit 0 (12.05 s); restricted DOC reported eight process-level checks, exit 0 (3.02 s). Neither reported skips. The earlier failed cleanup evidence remains preserved. ProcMon recorded GoogleDriveFS.exe successfully setting ReadOnly on the test-owned staging directory; after the student exited Google Drive the affected suites passed. This evidence does not explain every historical Windows filesystem denial.
+
+Keep Google Drive completely exited while compiling, testing, and operating the application in this synchronized workspace. For eventual deployment, use operator-controlled unsynchronized local storage. Do not alter filesystem safeguards or permissions to accommodate synchronization software.
+
+## Phase 7D.2C prepared local launcher
+
+The current-source classes for this checkpoint were compiled into `out/phase-7d-2c-b94711f1447c4f7caf8b7fafe9f82ab8/classes` with Temurin 25 and the verified runtime classpath in `target/runtime-classpath.txt`. The local launcher checks the Java and worker pins, creates a disposable collection and stage, generates a new token and copies it to the clipboard. From the repository root run:
+
+```powershell
+powershell.exe -NoProfile -File out/phase-7d-2c-b94711f1447c4f7caf8b7fafe9f82ab8/browser.ps1
+```
+
+Record the printed demo directory. Open `http://127.0.0.1:8080/health` and confirm `OK`, then open `http://127.0.0.1:8080/admin.html` on the host. Paste the token into the page and replace the clipboard contents. Search is at `http://127.0.0.1:8080/`. Stop the foreground server with Ctrl+C, confirm port 8080 is free, then restart the same collection with:
+
+```powershell
+powershell.exe -NoProfile -File out/phase-7d-2c-b94711f1447c4f7caf8b7fafe9f82ab8/browser.ps1 -Demo '<printed demo directory>'
+```
+
+The restart generates a fresh admin token. The launcher depends on the locally retained compiled classes, Maven runtime classpath and worker bundle. Recompile and repeat focused verification after changing source. Keep the demo directory private and retain it for restart evidence.
+
+The restricted DOC mode requires an existing verified worker installation and an existing empty staging directory. Use the exact Java executable and pins in the verified worker's `worker-build.json`. Set the following environment variables in the same PowerShell session that starts the server. Replace the paths with the operator's existing verified installation and staging paths.
+
+```powershell
+$env:IIT_DOC_WORKER_INSTALL = '<absolute path to doc-worker directory>'
+$env:IIT_DOC_WORKER_STAGING = '<absolute path to private staging directory>'
+$env:IIT_DOC_WORKER_JAVA = 'C:/Program Files/Eclipse Adoptium/jdk-25.0.5.10002-hotspot/bin/java.exe'
+$env:IIT_DOC_WORKER_JAVA_SIZE = '50296'
+$env:IIT_DOC_WORKER_JAVA_SHA256 = 'd412ea875f8d8441db42c15dfacb52d95e76ceaee72d58f4ef81c7a9e5836707'
+$env:IIT_DOC_WORKER_MANIFEST_SHA256 = '3615d766cf6c4103136a2d23593cad5eae0f6056b2301c0da96d1ecff47a6201'
+```
+
+Start from a fresh isolated demo directory with the built application classes, Maven runtime classpath, a `data` directory and the current `web` assets. Set `IIT_SEARCH_ADMIN_TOKEN` to a unique random URL-safe token of at least 32 characters. Start the server with `SearchServer --managed-bijoy-doc` using the approved Temurin Java and classpath. Open `http://127.0.0.1:8080/admin.html` on the host and unlock locally. Never paste the token into an address bar. Record the exact build and worker hashes with the results.
+
+For this checkout, after compilation into `out/phase-7d-work-classes`, a disposable demo can be prepared as follows. The worker path points to the locally verified Phase 7C.18C bundle. The environment variables above still need to be set in this PowerShell session.
+
+```powershell
+$repo = (Get-Location).Path
+$demo = Join-Path $repo ('out/phase-7d-manual-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory "$demo/data", "$demo/stage" -Force | Out-Null
+Copy-Item -LiteralPath "$repo/web" -Destination "$demo/web" -Recurse
+$env:IIT_DOC_WORKER_INSTALL = (Resolve-Path "$repo/out/phase-7c-real-acceptance/phase-7c-18c/worker/doc-worker").Path
+$env:IIT_DOC_WORKER_STAGING = (Resolve-Path "$demo/stage").Path
+$env:IIT_SEARCH_ADMIN_TOKEN = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$classpath = "$repo/out/phase-7d-work-classes;" + (Get-Content "$repo/target/runtime-classpath.txt" -Raw).Trim()
+Set-Clipboard -Value $env:IIT_SEARCH_ADMIN_TOKEN
+Push-Location $demo
+try { & $env:IIT_DOC_WORKER_JAVA '-XX:-UsePerfData' -cp $classpath SearchServer --managed-bijoy-doc }
+finally { Pop-Location }
+```
+
+Paste the token into the local administration page. Stop the foreground server with Ctrl+C after the checks and clear the test token and clipboard in that session.
+
+For each of the seven retained Word documents, record original SHA-256, discovered group count, selected groups, preview result, upload result, search queries and downloaded SHA-256. Use the pure Bijoy fixtures for partial selection. Their mixed Unicode, Bijoy and English counterparts each have only one candidate group.
+
+1. Upload native Unicode Bangla DOC and DOCX with no conversion. Check Bengali keyword and phrase retrieval, snippets, reader text and exact original downloads.
+2. Upload the Unicode Bangla plus English DOCX. Check both languages and a mixed Boolean query.
+3. Discover the pure Bijoy DOC and DOCX. Preview a proper subset of their groups, save, and inspect the unchanged groups. Repeat in a fresh collection with all groups selected. Check Bangla keyword and phrase retrieval.
+4. Discover and convert the single candidate group in each mixed DOC and DOCX. Check that the native Bengali and English passages remain intact. Check mixed Boolean and Top-K retrieval, snippets, reader text and original downloads.
+5. Exercise cancellation, expired or stale selection, unsupported conversion, failed replacement and restart. Verify the prior document remains visible after rejected operations and the stored selection survives restart.
+6. Stop the server normally. Record actual results, versions, errors, limitations and any inaccessible check. Headed-browser and physical LAN acceptance are separate from automated model and same-host tests.
+
+The retained seven-document test established that the pure Bijoy DOC and DOCX each discover 19 groups, while each mixed Word document discovers one. The Unicode controls discover zero. After full conversion, `সর্বোচ্চ` and the phrase `রাসায়নিক পরিবর্তন` each match both pure documents. `আবাসিক AND Students` and the phrase `Students must submit their applications before the deadline` each match both mixed documents. `সর্বোচ্চ` with Top-K set to 1 returns one result. Compare each downloaded file's SHA-256 with `out/phase-7c-real-acceptance/inventory.csv`. These expectations come from prior core acceptance and must be checked in the headed browser.
+
+The worker deadline is cooperative. DOC support is an operator-enabled restricted profile, and the worker is not a complete operating-system sandbox. PDF Bengali extraction, complete linguistic transcription, inherited DOC font resolution, power-loss durability and earlier mapping provenance remain open.
+
+## Student-reported browser acceptance checkpoint
+
+The student reports headed-browser acceptance of all seven retained Word fixtures: Unicode Bangla DOC and DOCX, Unicode Bangla plus English DOCX, pure Bijoy DOC and DOCX, and mixed Unicode, Bijoy and English DOC and DOCX. Reported checks include explicit discovery, selection, preview and conversion; keyword, exact phrase, Boolean and applicable Top-K retrieval; readable snippets and reader output; and original-download SHA-256 equality for all seven fixtures. Batch 5 restart and shutdown reported 12 checks passed: the same collection retained all seven documents, converted text and retrieval, a fresh administrator token worked, and Ctrl+C released port 8080. The retained collection is `out/phase-7d-2c-b94711f1447c4f7caf8b7fafe9f82ab8/browser-8d92e686` (private, ignored evidence). These are student reports, distinct from automated process logs; individual query observations and hash values are not reproduced here.
+
+Manual partial selection, cancellation, expiry, stale selection, unsupported conversion and failed replacement remain open unless separately evidenced. The four PDF fixtures have not undergone browser acceptance. Preview text can overflow its container, and individual selection is impractical for large documents. Bulk selection and assisted conversion need design and implementation; legacy Bijoy ANSI query input is unsupported. Upload size, candidate count and review expiry limits require evaluation. Full regression and physical LAN acceptance remain pending. The cooperative deadline, trusted filesystem requirements, inherited DOC font resolution, two unsupported standalone visarga cases, linguistic transcription, power-loss durability, PDF limitations and unresolved mapping provenance remain applicable. This is restricted local acceptance, not distribution clearance.
