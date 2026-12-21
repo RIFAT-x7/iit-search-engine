@@ -78,3 +78,49 @@ The 10 MiB upload proposal would touch transport, storage, per-format admission 
 Profile extraction allocation and redundant passes before changing execution semantics. A DOCX-only internal parse result can carry immutable bounded candidate metadata and text pieces, if a measured improvement warrants it. Keep binding to the exact bytes, encoding and converter version, validate ordered selection and replacement generation, and preserve commit equivalence by using the same canonical extraction semantics. Start with eliminating independently redundant copies or traversals only where ownership, parser validation and fail-closed behavior remain provable. Defer shared preview caches, continuation and browser layout changes. If later pagination becomes necessary, bind each page token to session, selection, response version and expiry, and split only on valid Unicode boundaries.
 
 Execution B acceptance should cover 255/256/257 and 511/512/513, exact form and discovery ceilings, Unicode supplementary characters, worst-case escaping, 49,999/50,000/50,001 tokens, unchanged upload and ZIP failures, cancellation and expiry under load, and stale or consumed selections. Verify preview-to-index text equality, restart compatibility of old and new metadata, original byte equality and no publication on rejection. Measure near-cap CPU and heap with empty and representative populated collections, exercise bounded parallel reads and assert resource cleanup. Include the existing restricted DOC control and verify unchanged DOC limits. Preserve mapping provenance and distribution restrictions.
+
+## Execution B implementation
+
+DOCX discovery accepts up to 512 eligible groups, numbered 0 through 511. The HTTP parser bounds the shared form at 512 entries and three decimal digits per ID. Session validation then enforces format-specific counts, ascending order, uniqueness and the actual discovered ID range. An all-selected canonical form occupies 5,097 ASCII bytes. Discovery above 512 returns HTTP 413 with a candidate-specific error. Other extraction bounds can reject input earlier. Legacy DOC still accepts at most 256 ranges through the existing worker protocol and session validator.
+
+Discovery exposes at most 64 code points per excerpt, including supplementary characters as whole code points. Full candidate strings remain available to the authoritative conversion. The handler encodes discovery once, enforces 256 KiB against the actual UTF-8 body and releases the associated reservation or session if the response fails. Canonical preview remains complete with a 4 MiB JSON cap and uses the existing conversion and extraction path. The administration and request identity rules remain in effect.
+
+The existing metadata format stores counts and DOCX IDs as unsigned shorts. Its reader already uses the DOCX-specific bound, while the DOC range reader uses the worker bound. Existing metadata opens under the expanded reader and newly saved selections survive reload, restart and managed replacement. Older binaries with a 256-group cap cannot read selections containing higher IDs. The 256 KiB metadata budget remains in place. The current browser already uses ordered IDs, a global selection set and eight cards per page. Its production assets required no changes.
+
+The 1 MiB upload, 200,000 UTF-16 units, 50,000 token positions, 128 ZIP entries, 2 MiB per expanded member, 8 MiB expanded total, 16 KiB form, existing XML limits, one pending review, five-minute lifetime and 45-second browser timeout remain in force. Legacy worker input, payload, staging, heap and deadline limits are unchanged from the audit above.
+
+## Execution B measurements
+
+Same machine, JDK and method as Execution A. These are medians of three trials after one warm-up per workload. The populated case starts with 12 ordinary synthetic mixed DOCX documents (about 59,000 extracted units total) and runs last in the same JVM. Its timings are descriptive because workload order, JIT, GC and filesystem cache were not controlled between fresh and populated cases.
+
+| Workload | Input bytes | Extracted units | Observed / admitted groups | Discovery ms / bytes | Canonical ms / bytes | Commit ms |
+|---|---:|---:|---:|---:|---:|---:|
+| 256 | 1,836 | 9,906 | 256 / 256 | 8.02 / 13,072 | 13.88 / 17,920 | 160.15 |
+| 257 | 1,839 | 9,945 | 257 / 257 | 10.91 / 13,123 | 18.97 / 17,990 | 190.18 |
+| 511 | 2,629 | 19,851 | 511 / 511 | 12.20 / 26,077 | 25.39 / 35,770 | 183.99 |
+| 512 | 2,633 | 19,890 | 512 / 512 | 14.95 / 26,128 | 30.08 / 35,840 | 232.25 |
+| 512, with 12 existing documents | 2,633 | 19,890 | 512 / 512 | 11.64 / 26,128 | 20.89 / 35,840 | 166.07 |
+| 513, rejected | 2,636 | 19,929 | 513 / — | 14.48 / 56 | — | — |
+| 1,024, rejected | 4,275 | 39,883 | 1,024 / — | 14.88 / 56 | — | — |
+| 4,096, rejected | 13,792 | 162,763 | 4,096 / — | 56.13 / 56 | — | — |
+| Ordinary DOC control | 29,184 | 80 canonical | — / 0 | 690.58 / 126 | 334.80 / 196 | 414.75 |
+
+The 256-group baseline measured 9.59 ms discovery, 15.76 ms preview and 157.98 ms commit. Its response sizes match the new run because its excerpts fit both clipping limits. Execution A rejected the 257- and 512-group workloads. Execution B admitted 255, 256, 257, 511 and 512 and rejected 513, 1,024 and 4,096 with HTTP 413. It also retained the exact upload, text and expanded-member boundary outcomes. The highly compressible paragraph still returns HTTP 503 with `DOCX_PARSER_FAILURE`. Its underlying cause remains open.
+
+The benchmark ran 72 DOCX trials including the populated case and four DOC control trials. Successful requests verified the reader equals the canonical preview, original bytes match, and deletion removes the original. Both JVM temp directories and the DOC worker stage were empty after shutdown, and port 8080 was released. The parent JVM's DOCX run recorded individual G1 peaks of 68 MiB Eden, 106 MiB old generation and 10 MiB survivor. Those are separate pool peaks for the whole harness process, which includes client and fixture verification. Browser latency, worker heap and peak process RSS were not measured.
+
+Fresh compilation, 96 DOCX extraction checks, 20 Bijoy session checks, six managed DOCX test groups, 17 existing Bijoy HTTP checks plus expanded selection and discovery serialization checks, 54 administrative HTTP checks and 26 LAN HTTP checks passed. The expanded metadata journal occupied 192,060 bytes with 100 full DOCX selections and a pending replacement. The synthetic worst-case serialized discovery shape was 216,080 bytes; the serializer rejected a synthetic oversized response. The DOC protocol round-tripped 256 ranges and rejected 257. Browser models passed 59 admin and 110 search checks, and JavaScript syntax checks passed. Final native exit codes for these runs were zero. The initial Bijoy HTTP extension exposed a test-owned review left open by the preceding existing check. The test now cancels that review before continuing. The administrative HTTP class was rerun in an owned disposable workspace after its fixture guard rejected the initial direct launch.
+
+## Student acceptance
+
+Keep Google Drive exited and use a free port 8080. The retained disposable launcher compiles current Java, copies current web assets, verifies worker pins and starts a private collection:
+
+```powershell
+powershell.exe -NoProfile -File out/phase-7d-5b2-browser.ps1
+```
+
+The launcher's `-PrepareOnly` run exited zero. The generated classes were present and every copied top-level web file matched its working-tree source by SHA-256.
+
+Open `http://127.0.0.1:8080/admin.html` and unlock with the copied temporary token. Fixtures are under `out/phase-7d-5c/run-8ba0fcdaa20841c58e158822d5a78e9c/docx/fixtures/`. Use `groups-512.docx` to check automatic selection, complete Simple preview, 64 Advanced pages, global bulk selection and validation of the last group. Select a partial set that includes group 512 (display label for ID 511), switch to ordinary review and back, verify the selection and fresh preview, then save explicitly. Verify reader text and compare original-download SHA-256 with the fixture. Use `groups-513.docx` to check the capacity error and then retry with `groups-257.docx` to check availability after rejection. Cancel an active review and check the inventory. Stop with Ctrl+C and verify port release.
+
+The automated evidence and fixtures remain under ignored output. Headed browser acceptance, the full offline regression, large converted DOC workloads and mapping distribution clearance remain pending.
