@@ -48,3 +48,13 @@
     .inventory-actions button { flex: 1; }
     .replacement-actions button { width: 100%; }
 }
+
+/* Preserve line breaks while allowing long candidate text to wrap. */
+.bijoy-bulk, #bijoy-panel .replacement-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+#bijoy-panel, #bijoy-groups, #bijoy-output, .bijoy-candidate, .bijoy-candidate details { min-width: 0; max-width: 100%; }
+.bijoy-candidate { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.bijoy-candidate details { grid-column: 2; }
+.bijoy-candidate summary { cursor: pointer; }
+.bijoy-text { max-width: 100%; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; font: inherit; padding: 10px; border-radius: 6px; }
+.bijoy-original { background: #f3f4f8; }
+.bijoy-converted { background: #ecf8f3; }

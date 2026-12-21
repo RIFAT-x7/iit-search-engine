@@ -476,6 +476,49 @@ async function main() {
         await preview;
         assert.match(page.get("bijoy-output").textContent, /বাংলা/);
     });
+    await test("Bijoy bulk selection covers collapsed groups and tracks individual changes", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        page.choose("upload-file", file("bulk.docx")); page.get("upload-bijoy").checked = true;
+        const discovery = page.submit("upload-form"); page.respond(1, { operation: "a".repeat(64) }); await tick();
+        page.respond(2, { session: "b".repeat(64), format: "DOCX", groups: [
+            { id: 0, text: "<img onerror=bad>" + "x".repeat(5000) }, { id: 1, text: "second" }, { id: 2, text: "third" }] });
+        await discovery;
+        const cards = page.get("bijoy-groups").children, boxes = cards.map(card => card.children[0]);
+        assert.ok(boxes.every(box => !box.checked));
+        assert.equal(page.get("bijoy-count").textContent, "0 of 3 selected");
+        assert.equal(cards[0].children[2].tagName, "details");
+        assert.match(cards[0].textContent, /<img onerror=bad>/);
+        page.get("bijoy-select-all").click();
+        assert.ok(boxes.every(box => box.checked)); assert.equal(page.get("bijoy-count").textContent, "3 of 3 selected");
+        boxes[1].checked = false; boxes[1].listeners.change();
+        assert.equal(page.get("bijoy-count").textContent, "2 of 3 selected");
+        page.get("bijoy-clear-all").click(); assert.ok(boxes.every(box => !box.checked));
+        assert.equal(page.get("bijoy-count").textContent, "0 of 3 selected");
+        assert.equal(page.requests.length, 3);
+        page.get("bijoy-cancel").click(); assert.equal(page.get("bijoy-count").textContent, "0 of 0 selected");
+    });
+    await test("Changed selection invalidates preview and stale preview cannot enable save", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        page.choose("upload-file", file("bulk.docx")); page.get("upload-bijoy").checked = true;
+        const discovery = page.submit("upload-form"); page.respond(1, { operation: "a".repeat(64) }); await tick();
+        page.respond(2, { session: "b".repeat(64), format: "DOCX", groups: [{ id: 0, text: "A" }, { id: 1, text: "B" }] }); await discovery;
+        page.get("bijoy-select-all").click(); const boxes=page.get("bijoy-groups").children.map(card => card.children[0]);
+        const first = page.get("bijoy-preview").click(); page.respond(3, { groups: [{ id: 0, original: "A", converted: "X" }] }); await first;
+        assert.equal(page.get("bijoy-save").disabled, false);
+        boxes[1].checked = false; boxes[1].listeners.change();
+        assert.equal(page.get("bijoy-output").textContent, ""); assert.equal(page.get("bijoy-save").disabled, true);
+        const late = page.get("bijoy-preview").click();
+        boxes[0].checked = false; boxes[0].listeners.change();
+        page.respond(4, { groups: [{ id: 0, original: "A", converted: "X" }] }); await late;
+        assert.equal(page.get("bijoy-output").textContent, ""); assert.equal(page.get("bijoy-save").disabled, true);
+    });
+    await test("Malformed discovery candidate identifiers fail closed", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        page.choose("upload-file", file("bad.docx")); page.get("upload-bijoy").checked = true;
+        const discovery = page.submit("upload-form"); page.respond(1, { operation: "a".repeat(64) }); await tick();
+        page.respond(2, { session: "b".repeat(64), format: "DOCX", groups: [{ id: 1, text: "A" }] }); await discovery;
+        assert.equal(page.get("bijoy-panel").hidden, true); assert.equal(page.get("bijoy-groups").children.length, 0);
+    });
     await test("Late Bijoy discovery cannot reopen a locked workspace", async () => {
         const page = client("managed-mixed"); await page.unlock();
         page.choose("upload-file", file("legacy.docx")); page.get("upload-bijoy").checked = true;

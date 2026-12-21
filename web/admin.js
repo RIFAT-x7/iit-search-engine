@@ -18,6 +18,7 @@
     let bijoySession = null;
     let bijoyDiscovering = false;
     let discoveryReservation = null;
+    let selectionRevision = 0, previewSelection = null;
 
     byId("manager-collection").textContent = collection.label;
     uploadFile.accept = collection.accept;
@@ -51,7 +52,8 @@
         uploadControls.disabled = blocked;
         replaceControls.disabled = blocked;
         for (const checkbox of byId("bijoy-groups").querySelectorAll("input")) { checkbox.disabled = busy; }
-        for (const id of ["bijoy-preview", "bijoy-save", "bijoy-save-unchanged"]) { byId(id).disabled = busy; }
+        for (const id of ["bijoy-preview", "bijoy-save-unchanged", "bijoy-select-all", "bijoy-clear-all"]) { byId(id).disabled = busy; }
+        byId("bijoy-save").disabled = busy || previewSelection === null || previewSelection !== selectedKey();
         for (const button of actionButtons) { button.disabled = blocked; }
         recovery.hidden = !uncertain;
         acknowledge.disabled = busy || !unlocked || !inventoryReady;
@@ -239,6 +241,18 @@
         return true;
     }
     function canChange() { return collection.managed && unlocked && !busy && inventoryReady && !uncertain; }
+    function selectedKey() {
+        return Array.from(byId("bijoy-groups").querySelectorAll("input:checked"), input => input.value).join(",");
+    }
+    function selectionChanged() {
+        selectionRevision++;
+        previewSelection = null;
+        byId("bijoy-output").replaceChildren();
+        const inputs = byId("bijoy-groups").querySelectorAll("input");
+        const selected = byId("bijoy-groups").querySelectorAll("input:checked").length;
+        byId("bijoy-count").textContent = selected + " of " + inputs.length + " selected";
+        controls();
+    }
     function cancelBijoy() {
         const operation = discoveryReservation;
         discoveryReservation = null;
@@ -252,6 +266,7 @@
         byId("bijoy-panel").hidden = true;
         byId("bijoy-groups").replaceChildren();
         byId("bijoy-output").replaceChildren();
+        selectionChanged();
         if (id && token) {
             fetch("/admin/bijoy/session", { method: "DELETE", headers: {
                 Authorization: "Bearer " + token, "Content-Type": "application/x-www-form-urlencoded"
@@ -290,17 +305,28 @@
             discoveryReservation = null;
             const container = byId("bijoy-groups");
             container.replaceChildren();
-            for (const group of data.groups) {
-                if (!Number.isInteger(group.id) || typeof group.text !== "string") { throw new Error("Invalid group"); }
-                const label = document.createElement("label"), checkbox = document.createElement("input"), text = document.createElement("span");
+            for (const [index, group] of data.groups.entries()) {
+                if (!group || group.id !== index || typeof group.text !== "string") { throw new Error("Invalid group"); }
+                const card = document.createElement("div"), checkbox = document.createElement("input");
+                const label = document.createElement("label"), details = document.createElement("details");
+                const summary = document.createElement("summary"), text = document.createElement("pre");
+                card.className = "bijoy-candidate";
                 checkbox.type = "checkbox";
                 checkbox.value = String(group.id);
-                text.textContent = " Group " + (group.id + 1) + ": " + group.text + (group.truncated ? "…" : "");
-                label.append(checkbox, text);
-                container.appendChild(label);
+                checkbox.id = "bijoy-group-" + group.id;
+                label.setAttribute("for", checkbox.id);
+                label.textContent = "Select group " + (group.id + 1);
+                summary.textContent = "Show candidate text";
+                text.className = "bijoy-text";
+                text.textContent = group.text + (group.truncated ? "..." : "");
+                details.append(summary, text);
+                checkbox.addEventListener("change", selectionChanged);
+                card.append(checkbox, label, details);
+                container.appendChild(card);
             }
             byId("bijoy-description").textContent = data.format + ": " + data.groups.length
                 + " candidate groups. Select only legacy text. Original document bytes are preserved.";
+            selectionChanged();
             byId("bijoy-panel").hidden = false;
             message("Review the candidate groups before saving.", "success");
         } catch (error) {
@@ -313,6 +339,10 @@
     async function bijoyAction(action, unchanged = false) {
         if (!bijoySession || busy) { return; }
         const id = bijoySession;
+        const revision = selectionRevision, key = selectedKey();
+        if (action === "commit" && !unchanged && (previewSelection === null || previewSelection !== key)) {
+            message("Preview the current selection before saving.", "error"); return;
+        }
         const body = new URLSearchParams({ session: id });
         if (!unchanged) {
             for (const checkbox of byId("bijoy-groups").querySelectorAll("input:checked")) { body.append("group", checkbox.value); }
@@ -326,7 +356,7 @@
             }, body: body.toString(), signal: controller.signal, cache: "no-store", credentials: "omit", redirect: "error" });
             if (!response.ok) { throw new HttpFailure(response.status); }
             const data = await response.json();
-            if (operation.id !== generation) { return; }
+            if (operation.id !== generation || revision !== selectionRevision) { return; }
             if (action === "preview") {
                 if (!Array.isArray(data.groups)) { throw new Error("Invalid preview"); }
                 const output = byId("bijoy-output");
@@ -334,10 +364,13 @@
                 for (const group of data.groups) {
                     const heading = document.createElement("h3"), original = document.createElement("pre"), converted = document.createElement("pre");
                     heading.textContent = "Group " + (group.id + 1);
+                    original.className = "bijoy-text bijoy-original";
+                    converted.className = "bijoy-text bijoy-converted";
                     original.textContent = "Original: " + group.original;
                     converted.textContent = "Converted: " + group.converted;
                     output.append(heading, original, converted);
                 }
+                previewSelection = key;
                 message("Review the preview before saving.", "success");
             } else {
                 if (data.status !== "committed") { throw new Error("Unconfirmed commit"); }
@@ -461,8 +494,20 @@
         });
     }
     refreshButton.addEventListener("click", refresh);
+    for (const [id, checked] of [["bijoy-select-all", true], ["bijoy-clear-all", false]]) {
+        byId(id).addEventListener("click", () => {
+            if (busy || !bijoySession) { return; }
+            let changed = false;
+            for (const checkbox of byId("bijoy-groups").querySelectorAll("input")) {
+                if (!checkbox.disabled && checkbox.checked !== checked) { checkbox.checked = checked; changed = true; }
+            }
+            if (changed) { selectionChanged(); }
+        });
+    }
     byId("bijoy-preview").addEventListener("click", () => bijoyAction("preview"));
-    byId("bijoy-save").addEventListener("click", () => bijoyAction("commit"));
+    byId("bijoy-save").addEventListener("click", () => {
+        if (window.confirm("Save this document with the selected conversion? Original bytes are preserved.")) { return bijoyAction("commit"); }
+    });
     byId("bijoy-save-unchanged").addEventListener("click", () => bijoyAction("commit", true));
     byId("bijoy-cancel").addEventListener("click", () => {
         if (pendingMutation) { uncertain = true; inventoryReady = false; }

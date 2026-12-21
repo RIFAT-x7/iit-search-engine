@@ -51,6 +51,11 @@
             <section id="bijoy-panel" class="admin-card" hidden aria-labelledby="bijoy-heading">
                 <h2 id="bijoy-heading">Review possible Bijoy text</h2>
                 <p id="bijoy-description" class="admin-help">Font-based groups are candidates. Select only the groups you want to convert. Original document bytes are preserved.</p>
+                <div class="bijoy-bulk" role="group" aria-label="Candidate selection">
+                    <button id="bijoy-select-all" type="button">Select all</button>
+                    <button id="bijoy-clear-all" type="button">Clear all</button>
+                    <span id="bijoy-count" aria-live="polite">0 of 0 selected</span>
+                </div>
                 <div id="bijoy-groups"></div>
                 <div class="replacement-actions">
                     <button id="bijoy-preview" type="button">Preview selected</button>
