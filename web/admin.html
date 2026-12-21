@@ -50,20 +50,32 @@
             </div>
             <section id="bijoy-panel" class="admin-card" hidden aria-labelledby="bijoy-heading">
                 <h2 id="bijoy-heading">Review possible Bijoy text</h2>
-                <p id="bijoy-description" class="admin-help">Font-based groups are candidates. Select only the groups you want to convert. Original document bytes are preserved.</p>
-                <div class="bijoy-bulk" role="group" aria-label="Candidate selection">
-                    <button id="bijoy-select-all" type="button">Select all</button>
-                    <button id="bijoy-clear-all" type="button">Clear all</button>
-                    <span id="bijoy-count" aria-live="polite">0 of 0 selected</span>
-                </div>
-                <div id="bijoy-groups"></div>
+                <p id="bijoy-description" class="admin-help"></p>
+                <p id="bijoy-count" aria-live="polite">0 of 0 selected</p>
                 <div class="replacement-actions">
-                    <button id="bijoy-preview" type="button">Preview selected</button>
-                    <button id="bijoy-save" type="button">Save selected</button>
-                    <button id="bijoy-save-unchanged" type="button">Save without conversion</button>
+                    <button id="bijoy-save" type="button" disabled>Confirm and Save</button>
                     <button id="bijoy-cancel" type="button">Cancel</button>
+                    <button id="bijoy-mode" type="button" aria-controls="bijoy-advanced" aria-expanded="false">Advanced review</button>
+                    <button id="bijoy-preview" type="button">Refresh searchable preview</button>
+                    <button id="bijoy-save-unchanged" type="button">Review without conversion</button>
                 </div>
-                <div id="bijoy-output" aria-live="polite"></div>
+                <section id="bijoy-advanced" hidden aria-label="Advanced review">
+                    <div class="bijoy-bulk" role="group" aria-label="Candidate selection">
+                        <button id="bijoy-select-all" type="button">Select All</button>
+                        <button id="bijoy-clear-all" type="button">Clear All</button>
+                        <button id="bijoy-group-preview" type="button">Preview selected groups on this page</button>
+                    </div>
+                    <div id="bijoy-groups"></div>
+                    <div class="bijoy-bulk" aria-label="Candidate pages" role="group">
+                        <button id="bijoy-previous" type="button">Previous</button>
+                        <span id="bijoy-page" aria-live="polite"></span>
+                        <button id="bijoy-next" type="button">Next</button>
+                    </div>
+                    <div id="bijoy-output" aria-live="polite"></div>
+                </section>
+                <h3 id="bijoy-canonical-heading">Searchable extracted text</h3>
+                <p class="admin-help">Word formatting is omitted.</p>
+                <pre id="bijoy-canonical" class="bijoy-text bijoy-scroll" tabindex="0" aria-labelledby="bijoy-canonical-heading"></pre>
             </section>
             <section id="replacement-panel" class="admin-card replacement-card" hidden aria-labelledby="replacement-heading">
                 <p class="eyebrow">03 / Update a document</p><h2 id="replacement-heading" tabindex="-1">Replace document contents</h2>

@@ -58,3 +58,8 @@
 .bijoy-text { max-width: 100%; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; font: inherit; padding: 10px; border-radius: 6px; }
 .bijoy-original { background: #f3f4f8; }
 .bijoy-converted { background: #ecf8f3; }
+
+.bijoy-scroll, #bijoy-output { max-height: 22rem; overflow: auto; }
+.bijoy-scroll { background: #f3f4f8; }
+#bijoy-advanced, #bijoy-canonical-heading { margin-top: 1rem; }
+#bijoy-description { overflow-wrap: anywhere; }

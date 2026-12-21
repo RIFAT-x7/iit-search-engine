@@ -460,57 +460,138 @@ async function main() {
         assert.equal(page.get("manager-workspace").hidden, true); assert.deepEqual(page.names(), []);
         assert.equal(page.requests[0].options.signal.aborted, true);
     });
-    await test("Bijoy discovery renders text safely and preview uses the selected group", async () => {
+    const canonical = text => ({ previewId: "11111111-2222-4333-8444-555555555555", complete: true, text });
+    async function discoverReview(page, groups, replacement = false) {
+        const input = replacement ? "replacement-file" : "upload-file";
+        page.choose(input, file("legacy.docx"));
+        page.get(replacement ? "replacement-bijoy" : "upload-bijoy").checked = true;
+        const index = page.requests.length;
+        const pending = page.submit(replacement ? "replace-form" : "upload-form");
+        page.respond(index, { operation: "f".repeat(64) }); await tick();
+        page.respond(index + 1, { session: "a".repeat(64), format: "DOCX", groups }); await tick();
+        return { pending, previewIndex: index + 2 };
+    }
+    const candidates = count => Array.from({ length: count }, (_, id) => ({ id, text: "<script>" + id }));
+    const previewForm = (page, index) => new URLSearchParams(page.requests[index].options.body);
+    await test("Simple Bijoy review automatically previews all groups as plain canonical text", async () => {
         const page = client("managed-mixed"); await page.unlock();
-        page.choose("upload-file", file("legacy.docx")); page.get("upload-bijoy").checked = true;
-        const discovery = page.submit("upload-form");
-        page.respond(1, { operation: "f".repeat(64) }); await tick();
-        page.respond(2, { session: "a".repeat(64), format: "DOCX", groups: [{ id: 0, text: "<script>", truncated: false }] });
-        await discovery;
+        const { pending, previewIndex } = await discoverReview(page, candidates(3));
         assert.equal(page.get("bijoy-panel").hidden, false);
-        assert.match(page.get("bijoy-groups").textContent, /<script>/);
-        page.get("bijoy-groups").children[0].children[0].checked = true;
-        const preview = page.get("bijoy-preview").click();
-        assert.match(page.requests[3].options.body, /group=0/);
-        page.respond(3, { groups: [{ id: 0, original: "<script>", converted: "বাংলা" }] });
-        await preview;
-        assert.match(page.get("bijoy-output").textContent, /বাংলা/);
-    });
-    await test("Bijoy bulk selection covers collapsed groups and tracks individual changes", async () => {
-        const page = client("managed-mixed"); await page.unlock();
-        page.choose("upload-file", file("bulk.docx")); page.get("upload-bijoy").checked = true;
-        const discovery = page.submit("upload-form"); page.respond(1, { operation: "a".repeat(64) }); await tick();
-        page.respond(2, { session: "b".repeat(64), format: "DOCX", groups: [
-            { id: 0, text: "<img onerror=bad>" + "x".repeat(5000) }, { id: 1, text: "second" }, { id: 2, text: "third" }] });
-        await discovery;
-        const cards = page.get("bijoy-groups").children, boxes = cards.map(card => card.children[0]);
-        assert.ok(boxes.every(box => !box.checked));
-        assert.equal(page.get("bijoy-count").textContent, "0 of 3 selected");
-        assert.equal(cards[0].children[2].tagName, "details");
-        assert.match(cards[0].textContent, /<img onerror=bad>/);
-        page.get("bijoy-select-all").click();
-        assert.ok(boxes.every(box => box.checked)); assert.equal(page.get("bijoy-count").textContent, "3 of 3 selected");
-        boxes[1].checked = false; boxes[1].listeners.change();
-        assert.equal(page.get("bijoy-count").textContent, "2 of 3 selected");
-        page.get("bijoy-clear-all").click(); assert.ok(boxes.every(box => !box.checked));
-        assert.equal(page.get("bijoy-count").textContent, "0 of 3 selected");
-        assert.equal(page.requests.length, 3);
-        page.get("bijoy-cancel").click(); assert.equal(page.get("bijoy-count").textContent, "0 of 0 selected");
-    });
-    await test("Changed selection invalidates preview and stale preview cannot enable save", async () => {
-        const page = client("managed-mixed"); await page.unlock();
-        page.choose("upload-file", file("bulk.docx")); page.get("upload-bijoy").checked = true;
-        const discovery = page.submit("upload-form"); page.respond(1, { operation: "a".repeat(64) }); await tick();
-        page.respond(2, { session: "b".repeat(64), format: "DOCX", groups: [{ id: 0, text: "A" }, { id: 1, text: "B" }] }); await discovery;
-        page.get("bijoy-select-all").click(); const boxes=page.get("bijoy-groups").children.map(card => card.children[0]);
-        const first = page.get("bijoy-preview").click(); page.respond(3, { groups: [{ id: 0, original: "A", converted: "X" }] }); await first;
+        assert.equal(page.get("bijoy-advanced").hidden, true);
+        assert.equal(page.get("bijoy-groups").children.length, 0);
+        assert.match(page.get("bijoy-description").textContent, /legacy\.docx.*DOCX.*40 bytes/);
+        assert.equal(page.get("bijoy-count").textContent, "3 of 3 selected");
+        assert.equal(page.get("bijoy-save").disabled, true);
+        assert.equal(previewForm(page, previewIndex).get("view"), "canonical");
+        assert.equal(previewForm(page, previewIndex).get("session"), "a".repeat(64));
+        assert.deepEqual(previewForm(page, previewIndex).getAll("group"), ["0", "1", "2"]);
+        const original = "<script>\nবাংলা English";
+        page.respond(previewIndex, canonical(original)); await pending;
+        assert.equal(page.get("bijoy-canonical").textContent, original);
+        assert.equal(page.get("bijoy-canonical").children.length, 0);
         assert.equal(page.get("bijoy-save").disabled, false);
+        assert.equal(page.requests.length, previewIndex + 1);
+    });
+    await test("Zero groups use ordinary extraction and require an explicit save confirmation", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        const { pending, previewIndex } = await discoverReview(page, []);
+        assert.equal(previewForm(page, previewIndex).has("group"), false);
+        page.respond(previewIndex, canonical("Original text")); await pending;
+        page.confirm(false); await page.get("bijoy-save").click();
+        assert.equal(page.requests.length, 4);
+        assert.match(page.confirmations.at(-1), /without Bijoy conversion/);
+        page.confirm(true);
+        const save = page.get("bijoy-save").click();
+        assert.equal(page.requests[4].url, "/admin/bijoy/commit");
+        assert.equal(previewForm(page, 4).has("group"), false);
+        assert.equal(previewForm(page, 4).has("view"), false);
+        page.respond(4, { status: "committed" }); await tick();
+        page.respond(5, { documents: ["legacy.docx"] }); await save;
+        assert.deepEqual(page.names(), ["legacy.docx"]);
+    });
+    await test("Advanced review paginates and preserves global selection across pages and modes", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        const { pending, previewIndex } = await discoverReview(page, candidates(19));
+        page.respond(previewIndex, canonical("All")); await pending;
+        page.get("bijoy-mode").click();
+        const container = page.get("bijoy-groups");
+        assert.equal(container.children.length, 8);
+        assert.equal(container.children[0].children[2].tagName, "details");
+        page.get("bijoy-next").click();
+        assert.equal(page.get("bijoy-page").textContent, "Page 2 of 3");
+        page.get("bijoy-clear-all").click();
+        assert.equal(page.get("bijoy-count").textContent, "0 of 19 selected");
+        page.get("bijoy-select-all").click();
+        assert.equal(page.get("bijoy-count").textContent, "19 of 19 selected");
+        const box = container.children[0].children[0];
+        box.checked = false; box.listeners.change();
+        page.get("bijoy-previous").click();
+        assert.ok(container.children.every(card => card.children[0].checked));
+        const simple = page.get("bijoy-mode").click();
+        assert.deepEqual(previewForm(page, 4).getAll("group"), candidates(19).filter(group => group.id !== 8).map(group => String(group.id)));
+        page.respond(4, canonical("Partial")); await simple;
+        page.get("bijoy-mode").click(); page.get("bijoy-next").click();
+        assert.equal(container.children[0].children[0].checked, false);
+        assert.equal(page.get("bijoy-count").textContent, "18 of 19 selected");
+    });
+    await test("Stale canonical and group responses cannot restore save permission", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        const { pending, previewIndex } = await discoverReview(page, candidates(2));
+        page.respond(previewIndex, canonical("Both")); await pending;
+        page.get("bijoy-mode").click();
+        const boxes = page.get("bijoy-groups").children.map(card => card.children[0]);
         boxes[1].checked = false; boxes[1].listeners.change();
-        assert.equal(page.get("bijoy-output").textContent, ""); assert.equal(page.get("bijoy-save").disabled, true);
+        assert.equal(page.get("bijoy-save").disabled, true);
+        const group = page.get("bijoy-group-preview").click();
+        assert.equal(previewForm(page, 4).has("view"), false);
+        page.respond(4, { groups: [{ id: 0, original: "<script>", converted: "বাংলা" }] }); await group;
+        assert.match(page.get("bijoy-output").textContent, /বাংলা/);
+        assert.equal(page.get("bijoy-save").disabled, true);
         const late = page.get("bijoy-preview").click();
+        boxes[1].checked = true; boxes[1].listeners.change();
+        page.respond(5, canonical("Stale")); await late;
+        assert.equal(page.get("bijoy-canonical").textContent, "");
+        assert.equal(page.get("bijoy-save").disabled, true);
+        const lateGroup = page.get("bijoy-group-preview").click();
         boxes[0].checked = false; boxes[0].listeners.change();
-        page.respond(4, { groups: [{ id: 0, original: "A", converted: "X" }] }); await late;
-        assert.equal(page.get("bijoy-output").textContent, ""); assert.equal(page.get("bijoy-save").disabled, true);
+        page.respond(6, { groups: [
+            { id: 0, original: "A", converted: "obsolete" },
+            { id: 1, original: "B", converted: "obsolete" }
+        ] }); await lateGroup;
+        assert.equal(page.get("bijoy-output").textContent, "");
+        assert.equal(page.get("bijoy-save").disabled, true);
+    });
+    await test("Canonical failures keep save disabled and offer recovery", async () => {
+        for (const code of [422, 413, 409, 200]) {
+            const page = client("managed-mixed"); await page.unlock();
+            const { pending, previewIndex } = await discoverReview(page, candidates(2));
+            page.respond(previewIndex, { ...canonical("Partial"), complete: false }, code); await pending;
+            assert.equal(page.get("bijoy-canonical").textContent, "");
+            assert.equal(page.get("bijoy-save").disabled, true);
+            assert.equal(page.get("admin-status").dataset.state, "error");
+            if (code === 409) { assert.equal(page.get("bijoy-panel").hidden, true); }
+            else {
+                page.get("bijoy-mode").click();
+                assert.equal(page.get("bijoy-advanced").hidden, false);
+                assert.equal(page.get("bijoy-count").textContent, "2 of 2 selected");
+            }
+        }
+    });
+    await test("Reviewed replacement can explicitly save without conversion after an empty canonical preview", async () => {
+        const page = client("managed-mixed"); await page.unlock(["target.docx"]);
+        page.button(0, "Replace").click();
+        const { pending, previewIndex } = await discoverReview(page, candidates(2), true);
+        assert.match(page.requests[2].url, /name=target.docx&operation=replace/);
+        page.respond(previewIndex, canonical("Converted")); await pending;
+        const ordinary = page.get("bijoy-save-unchanged").click();
+        assert.equal(page.requests[4].url, "/admin/bijoy/preview");
+        assert.equal(previewForm(page, 4).has("group"), false);
+        page.respond(4, canonical("Unconverted")); await ordinary;
+        const save = page.get("bijoy-save").click();
+        assert.equal(previewForm(page, 5).has("group"), false);
+        page.respond(5, { status: "committed" }); await tick();
+        page.respond(6, { documents: ["target.docx"] }); await save;
+        assert.deepEqual(page.names(), ["target.docx"]);
     });
     await test("Malformed discovery candidate identifiers fail closed", async () => {
         const page = client("managed-mixed"); await page.unlock();
@@ -542,20 +623,16 @@ async function main() {
         await discovery;
         assert.equal(page.get("bijoy-panel").hidden, true);
     });
-    await test("Cancelled preview cannot restore output", async () => {
+    await test("Cancellation during automatic canonical preview cannot restore output", async () => {
         const page = client("managed-mixed"); await page.unlock();
-        page.choose("upload-file", file("legacy.docx")); page.get("upload-bijoy").checked = true;
-        const discovery = page.submit("upload-form");
-        page.respond(1, { operation: "e".repeat(64) }); await tick();
-        page.respond(2, { session: "d".repeat(64), format: "DOCX", groups: [{ id: 0, text: "A", truncated: false }] });
-        await discovery;
-        page.get("bijoy-groups").children[0].children[0].checked = true;
-        const preview = page.get("bijoy-preview").click();
+        const { pending, previewIndex } = await discoverReview(page, candidates(1));
         page.get("bijoy-cancel").click();
-        page.respond(3, { groups: [{ id: 0, original: "A", converted: "বাংলা" }] });
-        await preview;
+        assert.equal(page.requests[previewIndex].options.signal.aborted, true);
+        assert.equal(page.requests[previewIndex + 1].url, "/admin/bijoy/session");
+        page.respond(previewIndex, canonical("Late")); await pending;
         assert.equal(page.get("bijoy-panel").hidden, true);
-        assert.equal(page.get("bijoy-output").textContent, "");
+        assert.equal(page.get("bijoy-canonical").textContent, "");
+        assert.equal(page.get("bijoy-save").disabled, true);
     });
     await test("Locking a pending write records uncertainty and ignores its late success", async () => {
         const page = client(); await page.unlock(); page.choose("upload-file", file()); const pending = page.submit("upload-form");

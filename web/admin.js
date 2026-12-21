@@ -18,6 +18,8 @@
     let bijoySession = null;
     let bijoyDiscovering = false;
     let discoveryReservation = null;
+    const GROUPS_PER_PAGE = 8;
+    let groups = [], selectedGroups = new Set(), groupPage = 0;
     let selectionRevision = 0, previewSelection = null;
 
     byId("manager-collection").textContent = collection.label;
@@ -48,12 +50,18 @@
         lockButton.hidden = token === null;
         lockButton.textContent = unlocked ? "Lock administration" : "Cancel unlock";
         refreshButton.disabled = busy || !unlocked;
-        const blocked = !collection.managed || busy || !unlocked || !inventoryReady || uncertain;
+        const blocked = !collection.managed || busy || !unlocked || !inventoryReady || uncertain || bijoySession !== null;
         uploadControls.disabled = blocked;
         replaceControls.disabled = blocked;
-        for (const checkbox of byId("bijoy-groups").querySelectorAll("input")) { checkbox.disabled = busy; }
-        for (const id of ["bijoy-preview", "bijoy-save-unchanged", "bijoy-select-all", "bijoy-clear-all"]) { byId(id).disabled = busy; }
-        byId("bijoy-save").disabled = busy || previewSelection === null || previewSelection !== selectedKey();
+        const reviewBlocked = busy || !bijoySession || uncertain || !inventoryReady;
+        for (const checkbox of byId("bijoy-groups").querySelectorAll("input")) { checkbox.disabled = reviewBlocked; }
+        for (const id of ["bijoy-mode", "bijoy-preview", "bijoy-save-unchanged", "bijoy-select-all", "bijoy-clear-all"]) {
+            byId(id).disabled = reviewBlocked;
+        }
+        byId("bijoy-previous").disabled = reviewBlocked || groupPage === 0;
+        byId("bijoy-next").disabled = reviewBlocked || (groupPage + 1) * GROUPS_PER_PAGE >= groups.length;
+        byId("bijoy-group-preview").disabled = reviewBlocked || !pageGroups().some(group => selectedGroups.has(group.id));
+        byId("bijoy-save").disabled = reviewBlocked || previewSelection === null || previewSelection !== selectedKey();
         for (const button of actionButtons) { button.disabled = blocked; }
         recovery.hidden = !uncertain;
         acknowledge.disabled = busy || !unlocked || !inventoryReady;
@@ -240,17 +248,66 @@
         if (file.size > MAX_BYTES) { message("Choose a file no larger than 1 MiB (1,048,576 bytes).", "error"); return false; }
         return true;
     }
-    function canChange() { return collection.managed && unlocked && !busy && inventoryReady && !uncertain; }
-    function selectedKey() {
-        return Array.from(byId("bijoy-groups").querySelectorAll("input:checked"), input => input.value).join(",");
+    function canChange() { return collection.managed && unlocked && !busy && inventoryReady && !uncertain && bijoySession === null; }
+    function selectedIds() { return [...selectedGroups].sort((left, right) => left - right); }
+    function selectedKey() { return selectedIds().join(","); }
+    function pageGroups() {
+        return groups.slice(groupPage * GROUPS_PER_PAGE, (groupPage + 1) * GROUPS_PER_PAGE);
     }
     function selectionChanged() {
         selectionRevision++;
         previewSelection = null;
+        byId("bijoy-canonical").textContent = "";
         byId("bijoy-output").replaceChildren();
-        const inputs = byId("bijoy-groups").querySelectorAll("input");
-        const selected = byId("bijoy-groups").querySelectorAll("input:checked").length;
-        byId("bijoy-count").textContent = selected + " of " + inputs.length + " selected";
+        byId("bijoy-count").textContent = selectedGroups.size + " of " + groups.length + " selected";
+        controls();
+    }
+    function selectGroups(ids) {
+        const before = selectedKey();
+        selectedGroups = new Set(ids);
+        if (selectedKey() !== before) {
+            selectionChanged();
+            message("Selection changed. Refresh the searchable preview before saving.");
+        }
+    }
+    function setAdvanced(advanced) {
+        byId("bijoy-advanced").hidden = !advanced;
+        byId("bijoy-mode").setAttribute("aria-expanded", String(advanced));
+        byId("bijoy-mode").textContent = advanced ? "Simple review" : "Advanced review";
+        renderGroupPage();
+    }
+    function renderGroupPage() {
+        const container = byId("bijoy-groups");
+        container.replaceChildren();
+        byId("bijoy-output").replaceChildren();
+        byId("bijoy-page").textContent = groups.length
+            ? "Page " + (groupPage + 1) + " of " + Math.ceil(groups.length / GROUPS_PER_PAGE) : "No eligible groups";
+        if (!byId("bijoy-advanced").hidden) {
+            for (const group of pageGroups()) {
+                const card = document.createElement("div"), checkbox = document.createElement("input");
+                const label = document.createElement("label"), details = document.createElement("details");
+                const summary = document.createElement("summary"), excerpt = document.createElement("pre");
+                card.className = "bijoy-candidate";
+                checkbox.type = "checkbox";
+                checkbox.checked = selectedGroups.has(group.id);
+                checkbox.id = "bijoy-group-" + group.id;
+                label.setAttribute("for", checkbox.id);
+                label.textContent = "Select group " + (group.id + 1);
+                summary.textContent = "Show candidate text";
+                excerpt.className = "bijoy-text";
+                excerpt.textContent = group.text + (group.truncated ? "..." : "");
+                details.append(summary, excerpt);
+                checkbox.addEventListener("change", () => {
+                    if (selectedGroups.has(group.id) === checkbox.checked) { return; }
+                    if (checkbox.checked) { selectedGroups.add(group.id); }
+                    else { selectedGroups.delete(group.id); }
+                    selectionChanged();
+                    message("Selection changed. Refresh the searchable preview before saving.");
+                });
+                card.append(checkbox, label, details);
+                container.appendChild(card);
+            }
+        }
         controls();
     }
     function cancelBijoy() {
@@ -264,8 +321,10 @@
         const id = bijoySession;
         bijoySession = null;
         byId("bijoy-panel").hidden = true;
-        byId("bijoy-groups").replaceChildren();
-        byId("bijoy-output").replaceChildren();
+        groups = [];
+        selectedGroups.clear();
+        groupPage = 0;
+        setAdvanced(false);
         selectionChanged();
         if (id && token) {
             fetch("/admin/bijoy/session", { method: "DELETE", headers: {
@@ -275,6 +334,9 @@
     }
     async function discoverBijoy(name, file, replace) {
         bijoyDiscovering = true;
+        byId("bijoy-description").textContent = name + " · " + supportedFormat(name).label
+            + " · " + file.size.toLocaleString() + " bytes";
+        byId("bijoy-panel").hidden = false;
         const operation = begin("Discovering candidate groups…");
         const credential = token;
         let reservation;
@@ -303,51 +365,43 @@
             if (!data || !/^[0-9a-f]{64}$/.test(data.session) || !Array.isArray(data.groups)) { throw new Error("Invalid discovery"); }
             bijoySession = data.session;
             discoveryReservation = null;
-            const container = byId("bijoy-groups");
-            container.replaceChildren();
             for (const [index, group] of data.groups.entries()) {
                 if (!group || group.id !== index || typeof group.text !== "string") { throw new Error("Invalid group"); }
-                const card = document.createElement("div"), checkbox = document.createElement("input");
-                const label = document.createElement("label"), details = document.createElement("details");
-                const summary = document.createElement("summary"), text = document.createElement("pre");
-                card.className = "bijoy-candidate";
-                checkbox.type = "checkbox";
-                checkbox.value = String(group.id);
-                checkbox.id = "bijoy-group-" + group.id;
-                label.setAttribute("for", checkbox.id);
-                label.textContent = "Select group " + (group.id + 1);
-                summary.textContent = "Show candidate text";
-                text.className = "bijoy-text";
-                text.textContent = group.text + (group.truncated ? "..." : "");
-                details.append(summary, text);
-                checkbox.addEventListener("change", selectionChanged);
-                card.append(checkbox, label, details);
-                container.appendChild(card);
             }
-            byId("bijoy-description").textContent = data.format + ": " + data.groups.length
-                + " candidate groups. Select only legacy text. Original document bytes are preserved.";
+            groups = data.groups;
+            selectedGroups = new Set(groups.map(group => group.id));
+            groupPage = 0;
+            setAdvanced(false);
             selectionChanged();
-            byId("bijoy-panel").hidden = false;
-            message("Review the candidate groups before saving.", "success");
         } catch (error) {
             if (operation.id === generation) { cancelBijoy(); message("Discovery failed. Check the document and try again.", "error"); }
         } finally {
             if (operation.id === generation) { bijoyDiscovering = false; }
             finish(operation);
         }
+        if (operation.id === generation && bijoySession) { await bijoyAction("preview"); }
     }
-    async function bijoyAction(action, unchanged = false) {
-        if (!bijoySession || busy) { return; }
+    async function bijoyAction(action, canonical = true) {
+        if (!bijoySession || busy || uncertain || !inventoryReady) { return; }
         const id = bijoySession;
         const revision = selectionRevision, key = selectedKey();
-        if (action === "commit" && !unchanged && (previewSelection === null || previewSelection !== key)) {
-            message("Preview the current selection before saving.", "error"); return;
-        }
+        const selection = selectedIds();
         const body = new URLSearchParams({ session: id });
-        if (!unchanged) {
-            for (const checkbox of byId("bijoy-groups").querySelectorAll("input:checked")) { body.append("group", checkbox.value); }
-            if (!body.has("group")) { message("Select at least one group or save without conversion.", "error"); return; }
+        if (action === "commit") {
+            if (previewSelection === null || previewSelection !== key) { return; }
+            const question = selection.length ? "Save with the reviewed conversion?" : "Save this document without Bijoy conversion?";
+            if (!window.confirm(question + " Original bytes are preserved.")) { return; }
+        } else if (canonical) {
+            body.append("view", "canonical");
+            previewSelection = null;
+            byId("bijoy-canonical").textContent = "";
+        } else {
+            byId("bijoy-output").replaceChildren();
         }
+        const visible = new Set(pageGroups().map(group => group.id));
+        const requested = canonical ? selection : selection.filter(group => visible.has(group));
+        if (!canonical && !requested.length) { return; }
+        for (const group of requested) { body.append("group", group); }
         const operation = begin(action === "commit" ? "Saving document…" : "Preparing preview…");
         if (action === "commit") { pendingMutation = true; bijoySession = null; }
         try {
@@ -356,9 +410,22 @@
             }, body: body.toString(), signal: controller.signal, cache: "no-store", credentials: "omit", redirect: "error" });
             if (!response.ok) { throw new HttpFailure(response.status); }
             const data = await response.json();
-            if (operation.id !== generation || revision !== selectionRevision) { return; }
-            if (action === "preview") {
-                if (!Array.isArray(data.groups)) { throw new Error("Invalid preview"); }
+            if (operation.id !== generation || revision !== selectionRevision || key !== selectedKey()) { return; }
+            if (action === "preview" && bijoySession !== id) { return; }
+            if (action === "preview" && canonical) {
+                if (!data || data.complete !== true || typeof data.text !== "string"
+                        || typeof data.previewId !== "string"
+                        || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(data.previewId)) { throw new Error("Invalid searchable preview"); }
+                byId("bijoy-canonical").textContent = data.text;
+                previewSelection = key;
+                message(selection.length ? "Review the searchable text, then confirm and save."
+                    : "Review the searchable text, then confirm ordinary ingestion without conversion.", "success");
+            } else if (action === "preview") {
+                if (!data || !Array.isArray(data.groups) || data.groups.length !== requested.length
+                        || !data.groups.every((group, index) => group && group.id === requested[index]
+                            && typeof group.original === "string" && typeof group.converted === "string")) {
+                    throw new Error("Invalid group preview");
+                }
                 const output = byId("bijoy-output");
                 output.replaceChildren();
                 for (const group of data.groups) {
@@ -370,8 +437,7 @@
                     converted.textContent = "Converted: " + group.converted;
                     output.append(heading, original, converted);
                 }
-                previewSelection = key;
-                message("Review the preview before saving.", "success");
+                message("Group previews are ready. Review the searchable text before saving.", "success");
             } else {
                 if (data.status !== "committed") { throw new Error("Unconfirmed commit"); }
                 pendingMutation = false;
@@ -386,9 +452,16 @@
         } catch (error) {
             if (operation.id === generation) {
                 if (action === "commit") { cancelBijoy(); failure(error, true); }
-                else { message(error instanceof HttpFailure && error.code === 422
-                    ? "Selected text contains unresolved conversion. Change the selection."
-                    : "Preview unavailable. Check the selection and discover the document again if needed.", "error"); }
+                else {
+                    const code = error instanceof HttpFailure ? error.code : 0;
+                    if (code === 409) { cancelBijoy(); }
+                    const errors = {
+                        409: "Review has expired or is unavailable. Upload the document again.",
+                        413: "Preview exceeds the permitted size. Review fewer groups or use a smaller document.",
+                        422: "Selected text has unresolved conversion. Use Advanced review to change the selection."
+                    };
+                    message(errors[code] || "Preview unavailable or incomplete. Retry the preview or cancel the review.", "error");
+                }
             }
         } finally { finish(operation); }
     }
@@ -494,24 +567,37 @@
         });
     }
     refreshButton.addEventListener("click", refresh);
-    for (const [id, checked] of [["bijoy-select-all", true], ["bijoy-clear-all", false]]) {
+    byId("bijoy-select-all").addEventListener("click", () => {
+        selectGroups(groups.map(group => group.id));
+        renderGroupPage();
+    });
+    byId("bijoy-clear-all").addEventListener("click", () => {
+        selectGroups([]);
+        renderGroupPage();
+    });
+    for (const [id, direction] of [["bijoy-previous", -1], ["bijoy-next", 1]]) {
         byId(id).addEventListener("click", () => {
-            if (busy || !bijoySession) { return; }
-            let changed = false;
-            for (const checkbox of byId("bijoy-groups").querySelectorAll("input")) {
-                if (!checkbox.disabled && checkbox.checked !== checked) { checkbox.checked = checked; changed = true; }
-            }
-            if (changed) { selectionChanged(); }
+            groupPage += direction;
+            renderGroupPage();
         });
     }
-    byId("bijoy-preview").addEventListener("click", () => bijoyAction("preview"));
-    byId("bijoy-save").addEventListener("click", () => {
-        if (window.confirm("Save this document with the selected conversion? Original bytes are preserved.")) { return bijoyAction("commit"); }
+    byId("bijoy-mode").addEventListener("click", () => {
+        const advanced = byId("bijoy-advanced").hidden;
+        setAdvanced(advanced);
+        if (!advanced && previewSelection === null) { return bijoyAction("preview"); }
     });
-    byId("bijoy-save-unchanged").addEventListener("click", () => bijoyAction("commit", true));
+    byId("bijoy-preview").addEventListener("click", () => bijoyAction("preview"));
+    byId("bijoy-group-preview").addEventListener("click", () => bijoyAction("preview", false));
+    byId("bijoy-save").addEventListener("click", () => bijoyAction("commit"));
+    byId("bijoy-save-unchanged").addEventListener("click", () => {
+        selectGroups([]);
+        setAdvanced(false);
+        return bijoyAction("preview");
+    });
     byId("bijoy-cancel").addEventListener("click", () => {
         if (pendingMutation) { uncertain = true; inventoryReady = false; }
         pendingMutation = false;
+        bijoyDiscovering = false;
         generation++;
         if (controller) { controller.abort(); }
         controller = null;
