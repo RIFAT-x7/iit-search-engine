@@ -123,4 +123,22 @@ The launcher's `-PrepareOnly` run exited zero. The generated classes were presen
 
 Open `http://127.0.0.1:8080/admin.html` and unlock with the copied temporary token. Fixtures are under `out/phase-7d-5c/run-8ba0fcdaa20841c58e158822d5a78e9c/docx/fixtures/`. Use `groups-512.docx` to check automatic selection, complete Simple preview, 64 Advanced pages, global bulk selection and validation of the last group. Select a partial set that includes group 512 (display label for ID 511), switch to ordinary review and back, verify the selection and fresh preview, then save explicitly. Verify reader text and compare original-download SHA-256 with the fixture. Use `groups-513.docx` to check the capacity error and then retry with `groups-257.docx` to check availability after rejection. Cancel an active review and check the inventory. Stop with Ctrl+C and verify port release.
 
-The automated evidence and fixtures remain under ignored output. Headed browser acceptance, the full offline regression, large converted DOC workloads and mapping distribution clearance remain pending.
+The automated evidence and fixtures remain under ignored output. Later student acceptance and the full offline regression are recorded below. Large converted DOC workloads and mapping distribution clearance remain pending.
+
+
+## Phase 7D.5C student acceptance and 7D.6 gate
+
+The student reports 20 consolidated Phase 7D.5C checks passed, including review and ingestion of a 512-group DOCX, 64 Advanced pages, cross-page and bulk selection, reversible conversion, canonical preview, search and reader, rejection of 513 groups without collection mutation, and graceful shutdown and port release. The browser showed a generic discovery failure for the rejected document. HTTP 413 is established by automated evidence, not independently by the screenshot. The student confirmed that the original groups-512.docx download SHA-256 matched after correcting the verification path. Earlier hash commands failed due to the working directory and protected test-directory traversal; they did not establish a content mismatch.
+
+Phase 7D.5B contributed 78 student-reported passes and Phase 7D.5C contributed 20, for 98 total. The two earlier in-flight cancellation scenarios remain unexercised manually. Seven genuine Word documents and seven matching original SHA-256 comparisons were reported in Phase 7D.5B. These student reports remain distinct from automated checks.
+
+Phase 7D.6 scoped local engineering closure is complete following the offline regression recorded below. Institutional deployment readiness remains pending.
+
+
+## Phase 7D.6 offline regression and local closure
+
+The established command `powershell.exe -NoProfile -File tests/RunFullRegression.ps1 -Offline` completed with native exit 0 in 77.09 seconds using a process-local PATH with one Node executable and LAN test address 192.168.0.107. Its 32 suite summaries total 1,042 passes, plus 14 tokenizer parity passes, for 1,056 reported passes, zero failures and three skips. The skips were Windows symlink creation checks lacking the required privilege. LAN HTTP ran and passed 26 checks. The runner reported managed processes exited and port 8080 free; the regression temporary directory was empty after the run. Google Drive was absent from the checked process list. Results are automated evidence and remain separate from the 98 student-reported checks.
+
+An earlier run stopped after fresh compilation and Java suites because `RunHttpIntegrationTests.ps1` expected an obsolete startup usage string that omitted `--managed-bijoy-doc`. The server exited 1 and printed the correct current usage. The test now checks both the current usage and LAN usage. The complete runner was then rerun successfully. The established runner does not include every separate Bijoy-specific focused suite; the Phase 7D.5C focused results above remain distinct. Logs are retained under ignored `out/phase-7d-6-regression-resumed.log` and `out/phase-7d-6-regression-corrected.log`.
+
+This is scoped local engineering closure. Institutional deployment requires the provisional Phase 9B capacity, reliability and usability work in `PLANNED_FEATURES.md`, including mapping provenance and distribution clearance. Phase 7E query support, 7F Bangla PDF work, OCR and physical LAN acceptance remain future work.

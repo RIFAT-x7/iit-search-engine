@@ -394,3 +394,18 @@ final deliverables therefore remained unconfirmed. The November 2026 feedback
 checkpoint above now records the student's account of midterm sufficiency,
 usability priorities and deferrals. It does not settle real-document permissions,
 deployment or final deliverables; completed code is not evidence of approval.
+
+
+## Provisional Phase 9B: Production Capacity, Reliability and Usability
+
+Complete this milestone before institutional deployment. Bring any item forward if it blocks PDF, OCR, LAN or other development. Phase 7D local engineering closure does not establish institutional deployment readiness.
+
+- Establish evidence-based capacity beyond the current 1 MiB upload limit.
+- Profile converted legacy Bijoy DOC and assess capacity beyond 256 groups.
+- Evaluate DOCX candidate expansion beyond 512 using measured workloads.
+- Measure worker heap and process memory across representative load and failure cases.
+- Investigate the highly compressible DOCX_PARSER_FAILURE and identify its cause.
+- Provide actionable candidate-limit and extraction rejection messages.
+- Measure performance with realistically populated institutional collections and validate lengthy institutional documents with appropriate authorization.
+- Verify bounded resources, cleanup and failure recovery under load and interruption.
+- Resolve mapping provenance and distribution clearance before distribution.
