@@ -1,6 +1,6 @@
 # Phase 7D local Bijoy acceptance
 
-This checklist is pending student-operated headed-browser acceptance. Use only locally authorized fixtures and a private local collection. Keep the verified worker installation and staging directory outside the collection and protect them and their parent directories from untrusted writes.
+This record preserves the staged history of local student-operated headed-browser acceptance. Use only locally authorized fixtures and a private local collection. Keep the verified worker installation and staging directory outside the collection and protect them and their parent directories from untrusted writes.
 
 The affected-only gate passed in student-operated run `out/phase-7d-2c-b94711f1447c4f7caf8b7fafe9f82ab8/run-0b709934`: managed DOC reported six functional groups, exit 0 (12.05 s); restricted DOC reported eight process-level checks, exit 0 (3.02 s). Neither reported skips. The earlier failed cleanup evidence remains preserved. ProcMon recorded GoogleDriveFS.exe successfully setting ReadOnly on the test-owned staging directory; after the student exited Google Drive the affected suites passed. This evidence does not explain every historical Windows filesystem denial.
 
@@ -83,7 +83,7 @@ Automated backend tests now support a document-wide canonical preview through au
 
 Extraction is limited to 200,000 UTF-16 code units. The handler checks the actual serialized UTF-8 JSON response against the existing 4 MiB limit and returns HTTP 413 if exceeded. At the extraction limit, worst-case JSON escaping fits within that cap. Responses are complete or rejected, never silently truncated. The server retains no preview cache or retrieval token. Expired, cancelled, consumed, and superseded sessions are rejected.
 
-Focused automated results were preview equivalence 5, session lifecycle and DOC preview 24, administrative HTTP 17, restricted DOC HTTP 4, LAN HTTP 26, and admin browser model 51. All reported native exits were zero. These tests do not establish the 7D.5B headed-browser workflow. Frontend integration and student manual acceptance remain pending.
+Focused automated results were preview equivalence 5, session lifecycle and DOC preview 24, administrative HTTP 17, restricted DOC HTTP 4, LAN HTTP 26, and admin browser model 51. All reported native exits were zero. These tests do not establish the 7D.5B headed-browser workflow. Frontend integration and student manual acceptance were completed in later Phase 7D.5B checkpoints recorded below.
 
 
 ## Phase 7D.5B.2 and 7D.5B.2a acceptance
@@ -92,4 +92,15 @@ The student reports all 13 Phase 7D.5B.2 Batch 1 checks passed and all 14 Phase 
 
 Automated verification reported for the reversible-review implementation: Admin browser model 58 passed, 0 failed; search browser model 110 passed, 0 failed; JavaScript syntax checks, `git diff --check`, fresh Java compilation and launcher asset verification passed. All reported native exit codes were zero. These automated results are separate from student-operated acceptance.
 
-Batch 1 and reversible review are passed. Integrated Advanced review Batch 2 and every remaining acceptance batch are pending. Mapping distribution clearance remains unresolved. Private fixtures and ignored evidence remain preserved.
+Batch 1 Simple review, reversible conversion, integrated Advanced review Batch 2, and the remaining integrated acceptance batches are passed as recorded below. Mapping distribution clearance remains unresolved. Private fixtures and ignored evidence remain preserved.
+
+
+## Phase 7D.5B integrated acceptance closure
+
+The student reports all five integrated batches passed: Batch 1 Simple review 13/13; reversible conversion review 14/14; Batch 2 Advanced review 16/16; Batch 3 pure and mixed Bijoy 13/13; Batch 4 ordinary extraction and cancellation 12/12; and Batch 5 final integrated acceptance 10/10. Total: 78 student-reported manual checks. Two timing-sensitive scenarios were not manually exercised because operations completed too quickly: cancellation during discovery and cancellation during automatic canonical preview. They are not manual passes; cancellation paths have separate automated coverage.
+
+All seven retained Word documents were uploaded successfully. Search, phrase, Boolean and Top-K retrieval passed, all seven readers worked, and all seven original downloads matched their source SHA-256 hashes. Graceful shutdown and port 8080 release passed.
+
+Automated evidence is separate: Phase 7D.5B.1 reports 127 focused checks passed with all reported native exit codes zero. Latest frontend verification reports Admin browser model 58/58, Search browser model 110/110, JavaScript syntax checks, fresh Java compilation, launcher asset verification and `git diff --check` passed; all reported native exits were zero. These do not convert the two timing-sensitive scenarios into manual acceptance.
+
+Phase 7D.5B integrated manual acceptance is complete. This does not close Phase 7D. Remaining work includes Phase 7D.5C large-document optimization; Phase 7D.6 full offline regression and closure; Phase 7E Bijoy query support; Phase 7F Bangla PDF extraction and acceptance of the four retained PDF fixtures; LAN integration and physical acceptance; OCR and institutional deployment; and mapping provenance and distribution clearance. The worker deadline remains cooperative, the worker is not a complete operating-system sandbox, and legacy Bijoy ANSI query input and complete independent linguistic transcription remain unsupported or unresolved. Private fixtures and ignored evidence remain preserved.
