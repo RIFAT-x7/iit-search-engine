@@ -16,17 +16,11 @@ and three Windows symlink skips. The student separately confirmed all 17
 headed Edge checks, including native uploads, byte-exact downloads and restart
 persistence. See the [final runbook](docs/PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md).
 
-## Current Phase 7D continuation
+## Phase 7D and Phase 7E status
 
-Phase 7A/7B Unicode search and Phase 7C restricted Bijoy ingestion are implemented locally; Phase 7D browser acceptance has student-reported seven-document coverage, with outstanding cases in the [acceptance record](docs/PHASE_7D_BIJOY_MANUAL_ACCEPTANCE.md). The following work is planned, not implemented:
+Phase 7A/7B Unicode search, Phase 7C restricted Bijoy ingestion and Phase 7D local administration are implemented. Phase 7D.5A, 7D.5B and 7D.5C delivered local review and capacity improvements, and 7D.6 recorded scoped local closure. Further upload and conversion usability work remains open, including preview text overflow, excessive manual conversion-group selection and the collection badge missing legacy DOC.
 
-- **7D.5A:** responsive layout, wrapped preview and bulk selection.
-- **7D.5B:** assisted conversion with explicit confirmation and optional granular review.
-- **7D.5C:** large-document usability and bounded resource-limit evaluation.
-- **7D.6:** remaining acceptance, full offline regression and closure.
-- **7E:** legacy Bijoy query support over the canonical Unicode index.
-- **7F:** Bengali PDF acceptance and extraction improvements.
-- Subsequently: physical LAN integration and acceptance, OCR, and separately approved institutional deployment readiness.
+Phase 7E direct legacy query conversion was implemented and tested, then deliberately withdrawn after the student selected Unicode typing for a simpler interface. The accepted implementation remains on local archive branch `archive/phase-7e-query-accepted` at `71b78a45886f73e72d2406ac336d135cdfa9a6ca`. Unicode Bangla and English queries remain supported. Phase 7F Bengali PDF work, physical LAN acceptance, OCR and institutional deployment remain open.
 
 Preserve local-only administration, read-only LAN, restricted DOC admission and earlier deferred security and acceptance requirements. Mapping provenance and distribution clearance remain unresolved.
 ## Remaining post-midterm milestones
@@ -38,7 +32,7 @@ document-access policies.
 
 | Phase | Status and scope |
 | --- | --- |
-| 7 — Bangla Unicode/Bijoy | Unicode search and restricted explicit document conversion implemented; browser improvements and acceptance remain as listed above. |
+| 7 — Bangla Unicode/Bijoy | Unicode search and restricted explicit document conversion implemented; direct legacy query conversion was tested and withdrawn as described above. |
 | 8 — LAN and practical security | Phase 8A implements a private-interface, read-only LAN listener and keeps administration on the hosting desktop. Three-device acceptance is pending. Later practical access controls and institutional deployment require separate approval. |
 | 9 — OCR and images | Planned separately. Evaluate image-based text recognition and ingestion, including scanned PDFs, after defining the accepted scope. |
 | 10 — Final acceptance | Overall SPL-1 final acceptance after the remaining milestones and their scoped verification. |
@@ -409,3 +403,12 @@ Complete this milestone before institutional deployment. Bring any item forward 
 - Measure performance with realistically populated institutional collections and validate lengthy institutional documents with appropriate authorization.
 - Verify bounded resources, cleanup and failure recovery under load and interruption.
 - Resolve mapping provenance and distribution clearance before distribution.
+
+
+## Phase 7E decision and verified local closure
+
+The student reported all 18 physical acceptance checks passed for the implemented legacy query controls, including keyboard compatibility, mixed input, Boolean search, Top-K, highlighting, error recovery, SHA-256 integrity and responsive layout. Automated Phase 7E.2A/2B verification reported 193 checks passed, and Phase 7E.3A browser-model verification reported 219 passes, with zero failures and no reported skips. These figures are separate checkpoints and must not be summed as distinct tests. The student then chose to withdraw the encoding controls for usability because Avro and Bijoy Unicode already provide familiar keyboard input for Unicode search. The implementation was successful and is preserved on `archive/phase-7e-query-accepted` at `71b78a45886f73e72d2406ac336d135cdfa9a6ca`.
+
+The active code returned to Phase 7D closure `9479cae6a591219ea87442f2809179bbffb5684f`. Restoration checks reported 204 individual passes and six managed Bijoy document test groups, with zero failures. The student visually verified the restored interface and successful Avro Unicode, Bijoy Unicode and regular English searches. These are student reports, separate from automated evidence. Document ingestion continues to convert explicitly selected legacy Bijoy into canonical Unicode search text and preserve original bytes. Direct legacy Bijoy query conversion and its controls are archived and are not active search features.
+
+The full restored offline runner `powershell.exe -NoProfile -File tests/RunFullRegression.ps1 -Offline` completed with native exit 0 in 79.63 seconds. Its 32 suite summaries report 1,042 passes, plus 14 tokenizer parity checks, for 1,056 passes, zero failures and three Windows symlink creation skips because the required privilege was unavailable. LAN HTTP ran. The runner reported managed processes exited and port 8080 free, and `target/regression-temp` was empty. The process-local PATH contained one Node executable. The log is retained at ignored `out/phase-7e-withdrawal-full-regression.log`. This is scoped local closure, not institutional deployment readiness.
