@@ -231,7 +231,7 @@ final class LogicalDoc {
 
         Frame.Result finish(BijoyRequest request, byte[] documentDigest) throws DocAdmission.Rejected, IOException {
             String original = original();
-            DocAdmission.require(candidates.size() <= BijoyRequest.MAX_GROUPS, Frame.Status.OUTPUT_LIMIT,
+            DocAdmission.require(candidates.size() <= BijoyRequest.MAX_GROUPS, Frame.Status.CANDIDATE_LIMIT,
                     "too-many-conversion-groups");
             var digest = sha256();
             digest.update(Frame.encode("DOCW-bijoy-2000-groups-" + BijoyRequest.CONVERTER_VERSION + "\n"));

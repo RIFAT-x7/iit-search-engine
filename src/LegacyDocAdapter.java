@@ -75,6 +75,7 @@ final class LegacyDocAdapter implements AutoCloseable {
         return new DocumentExtractionException(switch (result.status()) {
             case INPUT_LIMIT -> DocumentExtractionException.Reason.DOC_INPUT_LIMIT;
             case INVALID_INPUT -> DocumentExtractionException.Reason.INVALID_DOC;
+            case CANDIDATE_LIMIT -> DocumentExtractionException.Reason.DOC_CANDIDATE_LIMIT;
             case OUTPUT_LIMIT -> DocumentExtractionException.Reason.DOC_TEXT_LIMIT;
             case INVALID_OPTIONS -> DocumentExtractionException.Reason.DOC_INVALID_CONVERSION_OPTIONS;
             case INVALID_SELECTION -> DocumentExtractionException.Reason.DOC_INVALID_CONVERSION_SELECTION;

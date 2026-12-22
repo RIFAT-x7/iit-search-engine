@@ -69,9 +69,9 @@ function client(mode = "managed") {
     return {
         get, requests, confirmations, timers, events, document,
         submit(id) { return get(id).listeners.submit({ preventDefault() {} }); },
-        respond(index, data, status = 200, type = "application/json; charset=utf-8") {
+        respond(index, data, status = 200, type = "application/json; charset=utf-8", headers = {}) {
             requests[index].resolve({ status, ok: status >= 200 && status < 300,
-                headers: { get() { return type; } }, async json() { return data; } });
+                headers: { get(name) { return name === "Content-Type" ? type : headers[name] ?? null; } }, async json() { return data; } });
         },
         async unlock(names = [], token = TOKEN) {
             get("admin-token").value = token;
@@ -79,7 +79,7 @@ function client(mode = "managed") {
             this.respond(index, { documents: names });
             await pending;
         },
-        choose(id, selected) { get(id).files = selected ? [selected] : []; get(id).listeners.change(); },
+        choose(id, selected) { get(id).files = Array.isArray(selected) ? selected : selected ? [selected] : []; get(id).listeners.change(); },
         names() { return get("document-inventory").children.map(row => row.children[0].textContent); },
         button(row, action) { return get("document-inventory").children[row].children[1].children.find(node => node.textContent === action); },
         confirm(answer) { confirmAnswer = answer; },
@@ -766,6 +766,205 @@ async function main() {
         page.timeout(); assert.equal(page.requests[1].options.signal.aborted, true);
         page.requests[1].reject(new Error("AbortError")); await pending;
         assert.equal(page.get("recovery-panel").hidden, false); assert.equal(page.requests.length, 2);
+    });
+    await test("Restricted DOC is offered only in restricted mode and review guidance precedes upload", async () => {
+        for (const mode of ["managed", "managed-mixed", "lan-admin", "managed-bijoy-doc"]) {
+            const page = client(mode);
+            assert.equal(/\.doc,/.test(page.get("upload-file").accept), mode === "managed-bijoy-doc");
+            if (mode !== "managed") {
+                assert.equal(/or DOC\b/.test(page.get("upload-formats").textContent), mode === "managed-bijoy-doc");
+            }
+        }
+        assert.match(html, /<input[^>]+id="upload-file"[^>]+multiple/);
+        assert.match(html, /<label[^>]+id="upload-bijoy-option"[^>]*><input id="upload-bijoy" type="checkbox">[^<]+<\/label>/);
+        assert.ok(html.indexOf('id="upload-bijoy"') < html.indexOf('id="upload-document"'));
+        assert.match(html, /All eligible groups are selected initially.*older font styles.*Check the searchable preview before saving.*Advanced review/);
+    });
+    await test("Only format-matched candidate-limit responses suggest splitting", async () => {
+        for (const [ext, header, status, expected] of [
+            ["docx", "512", 413, /512 eligible.*split/], ["doc", "256", 413, /256 eligible.*split/],
+            ["docx", "256", 413, /extraction limit/], ["docx", undefined, 413, /extraction limit/],
+            ["docx", "512, 512", 413, /extraction limit/], ["doc", "256", 409, /expired/]
+        ]) {
+            const page = client("managed-bijoy-doc"); await page.unlock();
+            page.choose("upload-file", file("one." + ext));
+            page.get("upload-bijoy").checked = true;
+            const pending = page.submit("upload-form");
+            page.respond(1, { operation: "b".repeat(64) }); await tick();
+            page.respond(2, { error: "internal diagnostic" }, status, undefined, { "X-Bijoy-Candidate-Limit": header });
+            await pending;
+            assert.match(page.get("upload-queue").textContent, expected);
+            assert.doesNotMatch(page.get("upload-queue").textContent, /internal diagnostic/);
+            assert.equal(page.get("bijoy-panel").hidden, true);
+        }
+    });
+    await test("The picker accepts 25 entries, rejects 26 as a whole and allows removal", async () => {
+        const page = client(); await page.unlock();
+        page.choose("upload-file", Array.from({ length: 26 }, (_, i) => file(i + ".txt")));
+        assert.equal(page.get("upload-queue").children.length, 0);
+        assert.match(page.get("admin-status").textContent, /at most 25/);
+        page.choose("upload-file", Array.from({ length: 25 }, (_, i) => file(i + ".txt")));
+        assert.equal(page.get("upload-queue").children.length, 25);
+        page.get("upload-queue").children[0].children[1].click();
+        assert.equal(page.get("upload-queue").children.length, 24);
+        assert.match(page.get("upload-selection").textContent, /24 files/);
+        assert.equal(page.requests.length, 1);
+    });
+    async function acceptUpload(page, index, name, names) {
+        assert.equal(page.requests[index].options.method, "POST");
+        assert.equal(page.requests[index].options.body.name, name);
+        assert.equal(page.requests.length, index + 1);
+        page.respond(index, { status: "created", filename: name }, 201);
+        await tick();
+        assert.equal(page.requests[index + 1].options.method, "GET");
+        assert.equal(page.requests.length, index + 2);
+        page.respond(index + 1, { documents: names });
+        await tick();
+    }
+    await test("Mixed queue runs in order with fresh inventory and no overlapping starts", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        const files = ["a.txt", "b.pdf", "c.docx"].map(name => file(name));
+        page.choose("upload-file", files);
+        const pending = page.submit("upload-form");
+        await page.submit("upload-form");
+        assert.equal(page.requests.length, 2);
+        for (const [i, selected] of files.entries()) {
+            assert.equal(page.requests[1 + 2 * i].options.body, selected);
+            await acceptUpload(page, 1 + 2 * i, selected.name, files.slice(0, i + 1).map(item => item.name));
+        }
+        await pending;
+        assert.match(page.get("queue-summary").textContent, /3 of 3 processed.*3 uploaded/);
+        assert.equal(page.get("admin-status").dataset.state, "success");
+        assert.match(page.get("admin-status").textContent, /3 uploaded/);
+        assert.deepEqual(page.names(), ["a.txt", "b.pdf", "c.docx"]);
+    });
+    await test("File errors and duplicates are isolated from valid uploads", async () => {
+        const page = client("managed-mixed"); await page.unlock(["old.txt"]);
+        page.choose("upload-file", [file("odd.exe"), file("big.pdf", 1048577), file("old.txt"),
+            file("bad.pdf"), file("new.txt"), file("new.txt"), file("NEW.txt"), file("last.txt")]);
+        const pending = page.submit("upload-form");
+        assert.equal(page.requests[1].options.body.name, "bad.pdf");
+        page.respond(1, {}, 400); await tick();
+        await acceptUpload(page, 2, "new.txt", ["old.txt", "new.txt"]);
+        assert.equal(page.requests[4].options.body.name, "NEW.txt");
+        page.respond(4, {}, 409); await tick();
+        await acceptUpload(page, 5, "last.txt", ["old.txt", "new.txt", "last.txt"]);
+        await pending;
+        assert.match(page.get("queue-summary").textContent, /2 uploaded, 3 failed, 3 skipped/);
+        assert.equal(page.get("admin-status").dataset.state, "warning");
+        assert.match(page.get("admin-status").textContent, /3 failed/);
+        assert.match(page.get("upload-queue").textContent, /no larger than 1 MiB/);
+    });
+    await test("Word review pauses, confirmed save resumes, and skipping releases the review before continuing", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        page.choose("upload-file", [file("review.docx"), file("skip.docx"), file("after.pdf")]);
+        page.get("upload-bijoy").checked = true;
+        const pending = page.submit("upload-form");
+        page.respond(1, { operation: "b".repeat(64) }); await tick();
+        page.respond(2, { session: "a".repeat(64), groups: candidates(2) }); await tick();
+        page.respond(3, canonical("First")); await pending;
+        assert.match(page.get("upload-queue").textContent, /Review required/);
+        assert.equal(page.requests.length, 4);
+        page.confirm(false); await page.get("bijoy-save").click();
+        assert.equal(page.requests.length, 4);
+        page.confirm(true); const save = page.get("bijoy-save").click();
+        assert.equal(page.get("bijoy-cancel").disabled, true);
+        page.respond(4, { status: "committed" }); await tick();
+        page.respond(5, { documents: ["review.docx"] }); await tick();
+        page.respond(6, { operation: "d".repeat(64) }); await tick();
+        page.respond(7, { session: "c".repeat(64), groups: candidates(1) }); await tick();
+        assert.equal(previewForm(page, 8).get("session"), "c".repeat(64));
+        assert.equal(page.get("bijoy-save").disabled, true);
+        page.respond(8, canonical("Second")); await save;
+        const skip = page.get("bijoy-cancel").click();
+        assert.equal(page.requests[9].options.method, "DELETE");
+        assert.equal(page.requests.length, 10);
+        page.respond(9, { status: "cancelled" }); await tick();
+        await acceptUpload(page, 10, "after.pdf", ["review.docx", "after.pdf"]);
+        await skip;
+        assert.match(page.get("queue-summary").textContent, /2 uploaded, 1 skipped/);
+    });
+    await test("Cancelling remaining files preserves the current write and earlier uploads", async () => {
+        const page = client(); await page.unlock();
+        page.choose("upload-file", [file("one.txt"), file("two.txt"), file("three.txt")]);
+        const pending = page.submit("upload-form");
+        await acceptUpload(page, 1, "one.txt", ["one.txt"]);
+        page.get("cancel-queue").click();
+        assert.equal(page.requests[3].options.signal.aborted, false);
+        await acceptUpload(page, 3, "two.txt", ["one.txt", "two.txt"]); await pending;
+        assert.match(page.get("queue-summary").textContent, /2 uploaded, 1 cancelled/);
+        assert.equal(page.get("admin-status").dataset.state, "warning");
+        assert.match(page.get("admin-status").textContent, /1 cancelled/);
+        assert.equal(page.requests.length, 5);
+    });
+    await test("Skipping the final reviewed file clears loading and reports the queue outcome", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        page.choose("upload-file", [file("first.txt"), file("last.docx")]);
+        page.get("upload-bijoy").checked = true;
+        const pending = page.submit("upload-form");
+        await acceptUpload(page, 1, "first.txt", ["first.txt"]);
+        page.respond(3, { operation: "b".repeat(64) }); await tick();
+        page.respond(4, { session: "c".repeat(64), groups: candidates(1) }); await tick();
+        page.respond(5, canonical("Preview")); await pending;
+        const skip = page.get("bijoy-cancel").click();
+        page.respond(6, { status: "cancelled" }); await skip;
+        assert.equal(page.get("admin-status").dataset.state, "warning");
+        assert.match(page.get("admin-status").textContent, /1 uploaded, 1 skipped/);
+        assert.equal(page.get("upload-document").textContent, "Upload documents");
+        await page.submit("upload-form");
+        assert.match(page.get("admin-status").textContent, /Choose one or more .* files first/);
+        assert.equal(page.get("admin-status").dataset.state, "error");
+    });
+    await test("Review expiry, authorization loss and uncertain writes stop the queue", async () => {
+        for (const code of [401, 503]) {
+            const page = client(); await page.unlock();
+            page.choose("upload-file", [file("one.txt"), file("two.txt")]);
+            const pending = page.submit("upload-form"); page.respond(1, {}, code); await pending;
+            assert.equal(page.requests.length, 2);
+            assert.match(page.get("queue-summary").textContent, /1 cancelled/);
+            assert.equal(page.get("manager-workspace").hidden, code === 401);
+            assert.equal(page.get("recovery-panel").hidden, code === 401);
+            assert.notEqual(page.get("admin-status").dataset.state, "loading");
+            if (code === 503) { assert.match(page.get("admin-status").textContent, /uncertain/); }
+        }
+        const page = client("managed-mixed"); await page.unlock();
+        page.choose("upload-file", [file("review.docx"), file("later.txt")]);
+        page.get("upload-bijoy").checked = true;
+        const pending = page.submit("upload-form");
+        page.respond(1, { operation: "b".repeat(64) }); await tick();
+        page.respond(2, { session: "c".repeat(64), groups: candidates(1) }); await tick();
+        page.respond(3, {}, 409); await pending;
+        assert.equal(page.get("bijoy-panel").hidden, true);
+        assert.match(page.get("queue-summary").textContent, /1 failed, 1 cancelled/);
+        assert.ok(!page.requests.some(request => request.url.includes("later.txt")));
+    });
+    await test("A rejected Word file releases its reservation before the queue resumes", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        page.choose("upload-file", [file("over.docx"), file("after.txt")]);
+        page.get("upload-bijoy").checked = true;
+        const pending = page.submit("upload-form");
+        page.respond(1, { operation: "e".repeat(64) }); await tick();
+        page.respond(2, {}, 413, undefined, { "X-Bijoy-Candidate-Limit": "512" }); await tick();
+        assert.equal(page.requests[3].options.method, "DELETE");
+        assert.equal(page.requests.length, 4);
+        page.respond(3, {}, 409); await tick(); // The server already released this rejected review.
+        await acceptUpload(page, 4, "after.txt", ["after.txt"]);
+        await pending;
+        assert.match(page.get("upload-queue").textContent, /512 eligible/);
+        assert.match(page.get("queue-summary").textContent, /1 uploaded, 1 failed/);
+    });
+    await test("Locking a batch ignores late writes and will not start another file", async () => {
+        const page = client(); await page.unlock();
+        page.choose("upload-file", [file("first.txt"), file("later.txt")]);
+        const pending = page.submit("upload-form");
+        page.get("lock-admin").click();
+        page.respond(1, { status: "created", filename: "first.txt" }, 201);
+        await pending;
+        assert.equal(page.requests.length, 2);
+        assert.match(page.get("queue-summary").textContent, /1 cancelled, 1 outcome uncertain/);
+        await page.unlock(["first.txt"]);
+        assert.equal(page.get("recovery-panel").hidden, false);
+        assert.equal(page.get("upload-controls").disabled, true);
     });
     await test("Manager markup and styles provide keyboard, mobile and safe form boundaries", async () => {
         assert.match(html, /class="skip-link"/); assert.match(html, /aria-live="polite"/);

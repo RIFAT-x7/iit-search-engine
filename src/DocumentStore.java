@@ -267,6 +267,17 @@ public final class DocumentStore implements AutoCloseable {
         recoveryRequired = false;
     }
 
+    synchronized void requireAvailableName(String filename) throws IOException {
+        ensureUsable();
+        requireAvailableName(filename, engine.snapshot());
+    }
+
+    private static void requireAvailableName(String filename, SearchEngine.EngineState state) throws FileAlreadyExistsException {
+        for (String existing : state.names()) {
+            if (collides(existing, filename)) { throw new FileAlreadyExistsException(filename); }
+        }
+    }
+
     private enum Operation { ADD, REPLACE, DELETE }
 
     private void change(String filename, DocumentFormat format, byte[] content, Operation operation,
@@ -277,9 +288,7 @@ public final class DocumentStore implements AutoCloseable {
         verifyVisible(published, publishedSettings);
         IndexedContent old = published.find(filename);
         if (operation == Operation.ADD) {
-            for (String name : published.names()) {
-                if (collides(name, filename)) { throw new FileAlreadyExistsException(filename); }
-            }
+            requireAvailableName(filename, published);
         } else if (old == null) { throw new NoSuchFileException(filename); }
 
         List<String> names = new ArrayList<>(published.names());

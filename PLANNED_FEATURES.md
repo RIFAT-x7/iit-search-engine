@@ -18,12 +18,14 @@ persistence. See the [final runbook](docs/PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md).
 
 ## Phase 7D and Phase 7E status
 
-Phase 7A/7B Unicode search, Phase 7C restricted Bijoy ingestion and Phase 7D local administration are implemented. Phase 7D.5A, 7D.5B and 7D.5C delivered local review and capacity improvements, and 7D.6 recorded scoped local closure. Further upload and conversion usability work remains open, including preview text overflow, excessive manual conversion-group selection and the collection badge missing legacy DOC.
+Phase 7A/7B Unicode search, Phase 7C restricted Bijoy ingestion and Phase 7D local administration are implemented. Phase 7D.5A through 7D.5C delivered local review and capacity improvements. The Phase 7D.5 usability follow-up clarifies review and supported formats and identifies candidate-limit rejections. Phase 7D.6 adds a bounded sequential browser upload queue. The historical Phase 7D.6 local-closure record predates this queue. Phase 7D.5 and 7D.6 are closed for local acceptance after the student passed the queue acceptance and all four final spinner and wording retest checks. Institutional deployment remains pending. See [the ingestion acceptance guide](docs/PHASE_7D_6_UPLOAD_QUEUE.md).
 
 Phase 7E direct legacy query conversion was implemented and tested, then deliberately withdrawn after the student selected Unicode typing for a simpler interface. The accepted implementation remains on local archive branch `archive/phase-7e-query-accepted` at `71b78a45886f73e72d2406ac336d135cdfa9a6ca`. Unicode Bangla and English queries remain supported. Phase 7F Bengali PDF work, physical LAN acceptance, OCR and institutional deployment remain open.
 
 Preserve local-only administration, read-only LAN, restricted DOC admission and earlier deferred security and acceptance requirements. Mapping provenance and distribution clearance remain unresolved.
 ## Remaining post-midterm milestones
+
+Final presentation, timed rehearsal and skill exam preparation remain open.
 
 The following table retains the historical milestone grouping; the current continuation above supersedes its earlier ordering.
 Phase numbers retain their place in the post-midterm roadmap. The later IIT
@@ -398,6 +400,8 @@ Complete this milestone before institutional deployment. Bring any item forward 
 - Profile converted legacy Bijoy DOC and assess capacity beyond 256 groups.
 - Evaluate DOCX candidate expansion beyond 512 using measured workloads.
 - Measure worker heap and process memory across representative load and failure cases.
+- Verify candidate-limit HTTP handling with a genuine over-limit binary DOC when an authorized fixture is available.
+- Investigate restricted DOC font inheritance and characterize its effect on Bijoy candidate discovery.
 - Investigate the highly compressible DOCX_PARSER_FAILURE and identify its cause.
 - Provide actionable candidate-limit and extraction rejection messages.
 - Measure performance with realistically populated institutional collections and validate lengthy institutional documents with appropriate authorization.

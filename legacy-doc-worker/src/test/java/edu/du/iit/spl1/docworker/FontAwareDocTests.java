@@ -72,6 +72,23 @@ public final class FontAwareDocTests {
                 "synthetic", List.of()), Frame.Status.OUTPUT_LIMIT);
         System.out.println("PASS unresolved results, invalid output and output limits");
         protocolChecks();
+        candidateLimit();
+    }
+
+    private static void candidateLimit() throws Exception {
+        int count = BijoyRequest.MAX_GROUPS + 1;
+        String raw = "Avwg\r".repeat(count);
+        var doc = model(raw, List.of(run(0, raw.length(), LEGACY)));
+        int[] paragraphs = java.util.stream.IntStream.rangeClosed(1, count).map(i -> i * 5).toArray();
+        try {
+            protocol(doc, BijoyRequest.discover(), new byte[32], paragraphs);
+            throw new AssertionError("DOC candidate limit was not enforced");
+        } catch (DocAdmission.Rejected rejected) {
+            var wire = new ByteArrayOutputStream();
+            Frame.write(wire, rejected.status, new byte[0]);
+            equal(Frame.Status.CANDIDATE_LIMIT, Frame.read(wire.toByteArray(), wire.size()).status());
+        }
+        System.out.println("PASS DOC candidate limit has a distinct worker status");
     }
 
     private static void protocolChecks() throws Exception {

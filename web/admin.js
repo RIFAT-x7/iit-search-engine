@@ -11,6 +11,7 @@
     const replacementPanel = byId("replacement-panel"), targetLabel = byId("replacement-target");
     const collection = DocumentUi.mode(document.body.dataset.collectionMode);
     const choices = collection.doc ? "TXT, PDF, DOCX or DOC" : collection.mixed ? "TXT, PDF or DOCX" : "TXT";
+    const MAX_QUEUE_FILES = 25;
     const MAX_BYTES = 1024 * 1024;
     let token = null, unlocked = false, busy = false, generation = 0, controller = null;
     let names = [], inventoryReady = false, target = null, uncertain = false, pendingMutation = false;
@@ -22,14 +23,18 @@
     let groups = [], selectedGroups = new Set(), groupPage = 0;
     let selectionRevision = 0, previewSelection = null;
     let rememberedGroups = [], previewInFlight = false;
+    let queue = [], batch = null;
+    const queueList = byId("upload-queue"), queueSummary = byId("queue-summary");
+    const cancelQueueButton = byId("cancel-queue");
 
     byId("manager-collection").textContent = collection.label;
     uploadFile.accept = collection.accept;
     replacementFile.accept = collection.accept;
     if (collection.mixed) {
         byId("upload-bijoy-option").hidden = false;
-        byId("upload-label").textContent = "Choose a document";
-        byId("upload-formats").textContent = "One " + choices + " file, up to 1 MiB (1,048,576 bytes). Original bytes are preserved.";
+        byId("upload-label").textContent = "Choose documents";
+        byId("upload-formats").textContent = "Choose up to " + MAX_QUEUE_FILES + " files (" + choices
+            + "), each up to 1 MiB (1,048,576 bytes). Original bytes are preserved.";
     }
 
     function supportedFormat(name) {
@@ -50,8 +55,8 @@
         unlockButton.disabled = busy || !collection.managed;
         lockButton.hidden = token === null;
         lockButton.textContent = unlocked ? "Lock administration" : "Cancel unlock";
-        refreshButton.disabled = busy || !unlocked;
-        const blocked = !collection.managed || busy || !unlocked || !inventoryReady || uncertain || bijoySession !== null;
+        refreshButton.disabled = busy || !unlocked || batch !== null;
+        const blocked = !collection.managed || busy || !unlocked || !inventoryReady || uncertain || bijoySession !== null || batch !== null;
         uploadControls.disabled = blocked;
         replaceControls.disabled = blocked;
         const reviewBlocked = busy || !bijoySession || uncertain || !inventoryReady;
@@ -70,11 +75,18 @@
         for (const button of actionButtons) { button.disabled = blocked; }
         recovery.hidden = !uncertain;
         acknowledge.disabled = busy || !unlocked || !inventoryReady;
+        byId("bijoy-cancel").disabled = pendingMutation || (batch?.multiple === true && busy);
+        byId("bijoy-cancel").textContent = batch?.multiple ? "Skip this file" : "Cancel";
+        for (const row of queueList.children) {
+            for (const child of row.children) {
+                if (child.dataset.queueRemove) { child.disabled = blocked; }
+            }
+        }
     }
     function clearFiles() {
         uploadFile.value = "";
         replacementFile.value = "";
-        byId("upload-selection").textContent = "No file selected.";
+        if (!batch) { byId("upload-selection").textContent = "No file selected."; }
         byId("replacement-selection").textContent = "No file selected.";
     }
     function cancelReplacement() {
@@ -89,6 +101,14 @@
     }
     function lock(text = "Administration locked. Enter the token to unlock again.", focus = true) {
         cancelBijoy();
+        if (batch) {
+            stopBatch(pendingMutation ? "Outcome uncertain" : "Cancelled",
+                pendingMutation ? "Check the inventory after unlocking." : "Administration locked.");
+        } else if (queue.some(entry => entry.state === "Queued")) {
+            queue = [];
+            renderQueue();
+        }
+        byId("upload-bijoy").checked = false;
         if (pendingMutation) { uncertain = true; }
         generation++;
         if (controller) { controller.abort(); }
@@ -127,7 +147,29 @@
         pendingMutation = false;
         controls();
     }
-    class HttpFailure extends Error { constructor(code) { super("Request rejected"); this.code = code; } }
+    class HttpFailure extends Error {
+        constructor(code, candidateLimit = null, duplicate = false) {
+            super("Request rejected");
+            this.code = code;
+            this.candidateLimit = candidateLimit;
+            this.duplicate = duplicate;
+        }
+    }
+    function authorizationRejected(error) {
+        return error instanceof HttpFailure && (error.code === 401 || error.code === 403);
+    }
+    function discoveryMessage(error) {
+        if (error instanceof HttpFailure) {
+            if (error.candidateLimit) {
+                return "This document exceeds the limit of " + error.candidateLimit
+                    + " eligible Bijoy groups. Choose a smaller document or split it into parts and review each part.";
+            }
+            if (error.code === 413) { return "A document or extraction limit was exceeded. Try a smaller file."; }
+            if (error.duplicate) { return "The filename conflicts with an existing document."; }
+            if (error.code === 409) { return "Review is busy, expired or unavailable. Start a new review."; }
+        }
+        return "Discovery failed. Check the document and try again.";
+    }
     async function send(method, filename, file) {
         const url = "/admin/documents" + (filename === undefined ? "" : "?" + new URLSearchParams({ name: filename }));
         const options = { method, headers: { Authorization: "Bearer " + token }, signal: controller.signal,
@@ -206,7 +248,7 @@
     }
 
     function failure(error, mutation = false, confirmed = "") {
-        if (error instanceof HttpFailure && (error.code === 401 || error.code === 403)) {
+        if (authorizationRejected(error)) {
             pendingMutation = false; // An authoritative authorization rejection performed no mutation.
             lock(confirmed ? confirmed + " Authorization was rejected; unlock again."
                 : "Authorization was rejected. Check the token and local application address, then unlock again.");
@@ -237,7 +279,7 @@
         }
     }
     async function refresh() {
-        if (busy || !unlocked) { return; }
+        if (busy || !unlocked || batch) { return; }
         const operation = begin("Refreshing the managed collection…");
         try {
             const data = await send("GET");
@@ -247,13 +289,126 @@
         } catch (error) { if (operation.id === generation) { failure(error); } }
         finally { finish(operation); }
     }
-    function validFile(file) {
-        if (!file) { message("Choose one " + choices + " file first.", "error"); return false; }
-        if (!supportedFormat(file.name)) { message("Choose a supported " + choices + " file.", "error"); return false; }
-        if (file.size > MAX_BYTES) { message("Choose a file no larger than 1 MiB (1,048,576 bytes).", "error"); return false; }
-        return true;
+    function queueFileError(file) {
+        if (!supportedFormat(file.name)) { return "Choose a supported " + choices + " file."; }
+        if (file.size > MAX_BYTES) { return "Choose a file no larger than 1 MiB (1,048,576 bytes)."; }
+        return "";
     }
-    function canChange() { return collection.managed && unlocked && !busy && inventoryReady && !uncertain && bijoySession === null; }
+    function validFile(file) {
+        if (!file) { message("Choose one or more " + choices + " files first.", "error"); return false; }
+        const reason = queueFileError(file);
+        if (reason) { message(reason, "error"); }
+        return !reason;
+    }
+    function canChange() { return collection.managed && unlocked && !busy && inventoryReady && !uncertain && bijoySession === null && !batch; }
+    function setQueueState(entry, state, detail = "") {
+        entry.state = state;
+        entry.detail = detail;
+        if (!["Queued", "Processing", "Review required"].includes(state)) { entry.file = null; }
+    }
+
+    function renderQueue() {
+        queueList.hidden = queue.length === 0;
+        queueList.replaceChildren();
+        for (const entry of queue) {
+            const row = document.createElement("li"), label = document.createElement("span");
+            label.textContent = entry.name + " \u00b7 " + entry.size.toLocaleString() + " bytes \u2014 " + entry.state
+                + (entry.detail ? ". " + entry.detail : "");
+            row.appendChild(label);
+            if (!batch && entry.state === "Queued") {
+                const removeFile = document.createElement("button");
+                removeFile.type = "button";
+                removeFile.textContent = "Remove";
+                removeFile.dataset.queueRemove = "true";
+                removeFile.setAttribute("aria-label", "Remove " + entry.name + " from upload");
+                removeFile.addEventListener("click", () => {
+                    if (!canChange()) { return; }
+                    queue = queue.filter(item => item !== entry);
+                    uploadFile.value = "";
+                    renderSelection();
+                });
+                row.appendChild(removeFile);
+            }
+            queueList.appendChild(row);
+        }
+        const pending = queue.filter(entry => ["Queued", "Processing", "Review required"].includes(entry.state)).length;
+        const totals = ["Uploaded", "Failed", "Skipped", "Cancelled", "Outcome uncertain"]
+            .map(state => [queue.filter(entry => entry.state === state).length, state.toLowerCase()])
+            .filter(([count]) => count > 0).map(([count, state]) => count + " " + state);
+        queueSummary.hidden = queue.length === 0 || queue.every(entry => entry.state === "Queued") && !batch;
+        queueSummary.textContent = (queue.length - pending) + " of " + queue.length + " processed"
+            + (totals.length ? " \u00b7 " + totals.join(", ") : "") + ".";
+        cancelQueueButton.hidden = !batch || !queue.some(entry => entry.state === "Queued");
+    }
+
+    function renderSelection() {
+        const count = queue.length;
+        byId("upload-selection").textContent = count === 1
+            ? queue[0].name + " \u00b7 " + queue[0].size.toLocaleString() + " bytes"
+            : count ? count + " files selected." : "No file selected.";
+        byId("upload-document").textContent = "Upload documents";
+        renderQueue();
+        controls();
+    }
+
+    function cancelRemaining() {
+        for (const entry of queue) {
+            if (entry.state === "Queued") { setQueueState(entry, "Cancelled"); }
+        }
+        renderQueue();
+    }
+
+    function stopBatch(state, detail) {
+        if (!batch) { return; }
+        const entry = batch.current;
+        if (entry && ["Processing", "Review required"].includes(entry.state)) { setQueueState(entry, state, detail); }
+        batch = null;
+        cancelRemaining();
+        uploadFile.value = "";
+        byId("upload-selection").textContent = "No file selected.";
+        byId("upload-document").textContent = "Upload documents";
+        controls();
+    }
+
+    async function runQueue(active) {
+        while (batch === active) {
+            const entry = queue.find(item => item.state === "Queued");
+            if (!entry || !inventoryReady || uncertain) {
+                stopBatch("Cancelled");
+                if (!entry && active.multiple && inventoryReady && !uncertain) {
+                    const hasIssues = queue.some(item => item.state !== "Uploaded");
+                    message("Upload queue finished. " + queueSummary.textContent, hasIssues ? "warning" : "success");
+                }
+                return;
+            }
+            active.current = entry;
+            const reason = queueFileError(entry.file);
+            if (reason) {
+                setQueueState(entry, "Failed", reason);
+                message(reason, "error");
+                continue;
+            }
+            if (active.multiple && names.includes(entry.name)) {
+                setQueueState(entry, "Skipped", "A document with this filename already exists.");
+                continue;
+            }
+            setQueueState(entry, "Processing");
+            renderQueue();
+            if (active.review && ["DOC", "DOCX"].includes(supportedFormat(entry.name).label)) {
+                await discoverBijoy(entry.name, entry.file, false, active);
+                // A successful discovery hands continuation to the review actions.
+                if (entry.state === "Review required") { return; }
+            } else {
+                await mutate("POST", entry.name, entry.file, active);
+            }
+            // A skip or save may have started continuation before the old preview settled.
+            if (active.current !== entry) { return; }
+            if (batch === active && entry.state === "Processing") {
+                stopBatch("Cancelled");
+            }
+        }
+    }
+
     function selectedIds() { return [...selectedGroups].sort((left, right) => left - right); }
     function selectedKey() { return selectedIds().join(","); }
     function pageGroups() {
@@ -315,13 +470,14 @@
         }
         controls();
     }
-    function cancelBijoy() {
+    function cancelBijoy(signal) {
+        let cancellation;
         const operation = discoveryReservation;
         discoveryReservation = null;
         if (operation && token) {
-            fetch("/admin/bijoy/discovery", { method: "DELETE", headers: {
+            cancellation = fetch("/admin/bijoy/discovery", { method: "DELETE", signal, headers: {
                 Authorization: "Bearer " + token, "Content-Type": "application/x-www-form-urlencoded"
-            }, body: "session=" + operation, cache: "no-store", credentials: "omit", redirect: "error" }).catch(() => {});
+            }, body: "session=" + operation, cache: "no-store", credentials: "omit", redirect: "error" });
         }
         const id = bijoySession;
         bijoySession = null;
@@ -334,12 +490,25 @@
         setAdvanced(false);
         selectionChanged();
         if (id && token) {
-            fetch("/admin/bijoy/session", { method: "DELETE", headers: {
+            cancellation = fetch("/admin/bijoy/session", { method: "DELETE", signal, headers: {
                 Authorization: "Bearer " + token, "Content-Type": "application/x-www-form-urlencoded"
-            }, body: "session=" + id, cache: "no-store", credentials: "omit", redirect: "error" }).catch(() => {});
+            }, body: "session=" + id, cache: "no-store", credentials: "omit", redirect: "error" });
+        }
+        if (cancellation) {
+            return cancellation.catch(() => null);
         }
     }
-    async function discoverBijoy(name, file, replace) {
+    function reviewReleased(response) {
+        if (response && (response.ok || response.status === 409)) { return true; }
+        const rejection = new HttpFailure(response?.status);
+        if (authorizationRejected(rejection)) { failure(rejection); }
+        else {
+            stopBatch("Cancelled");
+            message("Review cancellation could not be verified. Check the server before starting another batch.", "warning");
+        }
+        return false;
+    }
+    async function discoverBijoy(name, file, replace, active = null) {
         bijoyDiscovering = true;
         byId("bijoy-description").textContent = name + " · " + supportedFormat(name).label
             + " · " + file.size.toLocaleString() + " bytes";
@@ -348,6 +517,7 @@
         const credential = token;
         let reservation;
         try {
+            // Read a late ticket even after locking so that its reservation can be released.
             const reserved = await fetch("/admin/bijoy/reservation", { method: "POST",
                 headers: { Authorization: "Bearer " + credential }, cache: "no-store", credentials: "omit", redirect: "error" });
             if (!reserved.ok) { throw new HttpFailure(reserved.status); }
@@ -366,7 +536,13 @@
                 headers: { Authorization: "Bearer " + token, "Content-Type": supportedFormat(name).mime,
                     "X-Bijoy-Operation": reservation },
                 body: file, signal: controller.signal, cache: "no-store", credentials: "omit", redirect: "error" });
-            if (!response.ok) { throw new HttpFailure(response.status); }
+            if (!response.ok) {
+                const expectedLimit = supportedFormat(name).label === "DOC" ? "256" : "512";
+                const candidateLimit = response.status === 413
+                    && response.headers.get("X-Bijoy-Candidate-Limit") === expectedLimit ? expectedLimit : null;
+                const duplicate = response.status === 409 && response.headers.get("X-Document-Conflict") === "duplicate-filename";
+                throw new HttpFailure(response.status, candidateLimit, duplicate);
+            }
             const data = await response.json();
             if (operation.id !== generation) { return; }
             if (!data || !/^[0-9a-f]{64}$/.test(data.session) || !Array.isArray(data.groups)) { throw new Error("Invalid discovery"); }
@@ -380,8 +556,32 @@
             groupPage = 0;
             setAdvanced(false);
             selectionChanged();
+            if (active) {
+                setQueueState(active.current, "Review required");
+                renderQueue();
+                byId("bijoy-heading").focus();
+            }
         } catch (error) {
-            if (operation.id === generation) { cancelBijoy(); message("Discovery failed. Check the document and try again.", "error"); }
+            if (operation.id === generation) {
+                const cleanup = cancelBijoy(controller.signal);
+                if (authorizationRejected(error)) {
+                    stopBatch("Failed", "Authorization rejected.");
+                    failure(error);
+                } else {
+                    const detail = discoveryMessage(error);
+                    if (active) {
+                        const recoverable = error instanceof HttpFailure && (error.duplicate || [400, 413, 415, 422].includes(error.code));
+                        if (recoverable) { setQueueState(active.current, error.duplicate ? "Skipped" : "Failed", detail); }
+                        else { stopBatch("Failed", detail); }
+                        if (active.multiple && recoverable && cleanup) {
+                            const cancelled = await cleanup;
+                            if (operation.id !== generation) { return; }
+                            if (!reviewReleased(cancelled)) { return; }
+                        }
+                    }
+                    message(detail, "error");
+                }
+            }
         } finally {
             if (operation.id === generation) { bijoyDiscovering = false; }
             finish(operation);
@@ -391,6 +591,8 @@
     async function bijoyAction(action, canonical = true) {
         if (!bijoySession || busy || uncertain || !inventoryReady) { return; }
         const id = bijoySession;
+        const active = batch;
+        const entry = active?.current;
         const revision = selectionRevision, key = selectedKey();
         const selection = selectedIds();
         const body = new URLSearchParams({ session: id });
@@ -411,7 +613,13 @@
         for (const group of requested) { body.append("group", group); }
         previewInFlight = action === "preview";
         const operation = begin(action === "commit" ? "Saving document…" : "Preparing preview…");
-        if (action === "commit") { pendingMutation = true; bijoySession = null; }
+        let confirmed = "";
+        if (action === "commit") {
+            pendingMutation = true;
+            byId("bijoy-cancel").disabled = true;
+            bijoySession = null;
+            if (entry) { setQueueState(entry, "Processing", "Saving reviewed document."); renderQueue(); }
+        }
         try {
             const response = await fetch("/admin/bijoy/" + action, { method: "POST", headers: {
                 Authorization: "Bearer " + token, "Content-Type": "application/x-www-form-urlencoded"
@@ -449,20 +657,33 @@
             } else {
                 if (data.status !== "committed") { throw new Error("Unconfirmed commit"); }
                 pendingMutation = false;
+                confirmed = "Document saved and searchable. Original bytes are preserved.";
+                if (entry) { setQueueState(entry, "Uploaded"); renderQueue(); }
                 cancelBijoy();
                 clearFiles();
                 inventoryReady = false;
                 const inventoryData = await send("GET");
                 if (operation.id !== generation) { return; }
                 render(inventoryData);
-                message("Document saved and searchable. Original bytes are preserved.", "success");
+                message(confirmed, "success");
             }
         } catch (error) {
             if (operation.id === generation) {
-                if (action === "commit") { cancelBijoy(); failure(error, true); }
+                if (action === "commit" || authorizationRejected(error)) {
+                    cancelBijoy();
+                    if (entry && !confirmed && authorizationRejected(error)) {
+                        setQueueState(entry, "Failed", "Authorization rejected.");
+                    }
+                    failure(error, action === "commit", confirmed);
+                    stopBatch(uncertain ? "Outcome uncertain" : "Failed",
+                        uncertain ? "Check the inventory before attempting another upload." : status.textContent);
+                }
                 else {
                     const code = error instanceof HttpFailure ? error.code : 0;
-                    if (code === 409) { cancelBijoy(); }
+                    if (code === 409) {
+                        cancelBijoy();
+                        stopBatch("Failed", "Review expired or is unavailable. Select the file again to retry.");
+                    }
                     const errors = {
                         409: "Review has expired or is unavailable. Upload the document again.",
                         413: "Preview exceeds the permitted size. Review fewer groups or use a smaller document.",
@@ -475,9 +696,11 @@
             if (operation.id === generation) { previewInFlight = false; }
             finish(operation);
         }
+        if (active && active === batch && entry.state === "Uploaded") { await runQueue(active); }
     }
-    async function mutate(method, name, file) {
-        if (!canChange()) { return; }
+    async function mutate(method, name, file, active = null) {
+        if (!active && !canChange()) { return; }
+        const entry = active?.current;
         const operation = begin("Updating the collection and search index…");
         pendingMutation = true;
         let confirmed = "";
@@ -488,6 +711,7 @@
             confirmed = method === "POST" ? "Document uploaded. It is now searchable."
                 : method === "PUT" ? "Document replaced. Search now reflects the replacement contents."
                     : "Document deleted. It is no longer searchable.";
+            if (entry) { setQueueState(entry, "Uploaded"); renderQueue(); }
             clearFiles();
             cancelReplacement();
             inventoryReady = false;
@@ -495,8 +719,22 @@
             if (operation.id !== generation) { return; }
             render(data);
             message(confirmed, "success");
-        } catch (error) { if (operation.id === generation) { failure(error, true, confirmed); } }
-        finally { finish(operation); }
+        } catch (error) {
+            if (operation.id !== generation) { return; }
+            if (entry && !confirmed && active.multiple && error instanceof HttpFailure && error.code === 409) {
+                setQueueState(entry, "Skipped", "The filename conflicts with an existing document.");
+                return;
+            }
+            if (entry && authorizationRejected(error) && !confirmed) { setQueueState(entry, "Failed", "Authorization rejected."); }
+            failure(error, true, confirmed);
+            if (entry && batch === active) {
+                if (uncertain || confirmed || !inventoryReady) {
+                    stopBatch(uncertain ? "Outcome uncertain" : "Failed", status.textContent);
+                } else {
+                    setQueueState(entry, "Failed", status.textContent);
+                }
+            }
+        } finally { finish(operation); }
     }
     function selectReplacement(name) {
         const format = supportedFormat(name);
@@ -542,11 +780,12 @@
     byId("upload-form").addEventListener("submit", async event => {
         event.preventDefault();
         if (!canChange()) { return; }
-        const file = uploadFile.files[0];
-        if (validFile(file)) {
-            if (byId("upload-bijoy").checked && ["DOC", "DOCX"].includes(supportedFormat(file.name).label)) { await discoverBijoy(file.name, file, false); }
-            else { await mutate("POST", file.name, file); }
-        }
+        const count = queue.filter(entry => entry.state === "Queued").length;
+        if (!count) { validFile(null); return; }
+        batch = { multiple: count > 1, review: byId("upload-bijoy").checked, current: null };
+        cancelReplacement();
+        controls();
+        await runQueue(batch);
     });
     byId("replace-form").addEventListener("submit", async event => {
         event.preventDefault();
@@ -564,6 +803,7 @@
     });
     for (const [input, label] of [[uploadFile, "upload-selection"], [replacementFile, "replacement-selection"]]) {
         input.addEventListener("change", () => {
+            if (batch?.multiple || pendingMutation || !unlocked) { return; }
             if (bijoyDiscovering || (bijoySession && busy)) {
                 generation++;
                 if (controller) { controller.abort(); }
@@ -573,6 +813,19 @@
                 controls();
             }
             if (bijoySession || discoveryReservation) { cancelBijoy(); }
+            if (input === uploadFile) {
+                if (batch) { stopBatch("Cancelled"); }
+                const files = input.files;
+                queue = files.length <= MAX_QUEUE_FILES
+                    ? Array.from(files, file => ({ file, name: file.name, size: file.size, state: "Queued", detail: "" }))
+                    : [];
+                if (files.length > MAX_QUEUE_FILES) {
+                    input.value = "";
+                    message("Choose at most " + MAX_QUEUE_FILES + " files at once. No files from that selection were queued.", "error");
+                }
+                renderSelection();
+                return;
+            }
             const file = input.files[0];
             byId(label).textContent = file ? file.name + " · " + file.size.toLocaleString() + " bytes" : "No file selected.";
         });
@@ -618,8 +871,25 @@
         setAdvanced(false);
         return bijoyAction("preview");
     });
-    byId("bijoy-cancel").addEventListener("click", () => {
-        if (pendingMutation) { uncertain = true; inventoryReady = false; }
+    cancelQueueButton.addEventListener("click", () => {
+        if (batch) { cancelRemaining(); }
+    });
+    byId("bijoy-cancel").addEventListener("click", async () => {
+        if (pendingMutation) { return; }
+        const active = batch;
+        if (active?.multiple) {
+            if (busy || !bijoySession) { return; }
+            const operation = begin("Skipping the document\u2026");
+            const response = await cancelBijoy(controller.signal);
+            if (operation.id !== generation) { finish(operation); return; }
+            const entry = active.current;
+            setQueueState(entry, "Skipped", "Review cancelled.");
+            const released = reviewReleased(response);
+            finish(operation);
+            if (released) { await runQueue(active); }
+            return;
+        }
+        stopBatch("Cancelled");
         pendingMutation = false;
         bijoyDiscovering = false;
         generation++;

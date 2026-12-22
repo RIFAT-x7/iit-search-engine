@@ -138,6 +138,7 @@ final class BijoyAdminSession implements AutoCloseable {
                     previousGeneration = new java.lang.ref.WeakReference<>(store.getSearchEngine().snapshot());
                 }
             }
+            if (!replace) { store.requireAvailableName(name); }
             byte[] bytes = input.readNBytes(Math.min(MAX_BYTES, store.getMaxDocumentBytes()) + 1);
             if (bytes.length == 0 || bytes.length > Math.min(MAX_BYTES, store.getMaxDocumentBytes())) {
                 throw new IllegalArgumentException("Document size invalid");

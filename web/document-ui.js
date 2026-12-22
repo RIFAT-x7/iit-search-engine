@@ -14,7 +14,7 @@ const DocumentUi = (() => {
         ["showcase", "Showcase collection"],
         ["managed", "Managed TXT collection"],
         ["managed-mixed", "Managed TXT, PDF and DOCX collection"],
-        ["managed-bijoy-doc", "Restricted Word document collection"],
+        ["managed-bijoy-doc", "Managed TXT, PDF, DOCX and restricted DOC collection"],
         ["lan-admin", "LAN demo collection administration"],
         ["lan-read", "LAN demo collection (read-only)"]
     ]);

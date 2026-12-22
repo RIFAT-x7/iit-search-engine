@@ -872,8 +872,10 @@ With the same `IIT_SEARCH_ADMIN_TOKEN` setup, launch
 `127.0.0.1:8080` and uses the independent, ignored `data/managed-mixed/`
 collection. Open the search page at `http://127.0.0.1:8080/` and follow
 **Document Manager**. Unlock with the same token. The picker accepts TXT, PDF
-and DOCX, with an inclusive 1 MiB limit per original. Upload sends the original
-file. Replace asks for confirmation and requires the same format, while the
+and DOCX, with an inclusive 1 MiB limit per original. The Document Manager accepts
+up to 25 files in one selection and processes them individually. Word review
+pauses the queue for confirmation or an explicit skip. See the
+[queue acceptance guide](docs/PHASE_7D_6_UPLOAD_QUEUE.md). Phase 7D.5 and 7D.6 are closed for local acceptance, including the student-reported final browser retest. Institutional deployment remains pending. Each upload sends the original file. Replace asks for confirmation and requires the same format, while the
 local file may have a different basename. Delete also asks for confirmation.
 
 Search shows the indexed format and previews verified matches in canonical text.

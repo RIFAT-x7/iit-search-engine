@@ -58,7 +58,8 @@ final class BijoyAdminHttpTests {
             if (send("DELETE", "/admin/bijoy/session", ("session=" + matcher.group(1)).getBytes(StandardCharsets.US_ASCII), type, true).statusCode() != 409) {
                 throw new AssertionError("Consumed session cancelled");
             }
-            if (send("POST", route, new byte[1_048_577], MIME, true).statusCode() != 413) {
+            var oversized = send("POST", route, new byte[1_048_577], MIME, true);
+            if (oversized.statusCode() != 413 || oversized.headers().firstValue("X-Bijoy-Candidate-Limit").isPresent()) {
                 throw new AssertionError("Oversized upload accepted");
             }
             byte[] longDocument = DocxTextExtractorTests.bijoyManagedFixture("Avwg ".repeat(40));
@@ -88,8 +89,44 @@ final class BijoyAdminHttpTests {
             System.out.println("Bijoy HTTP: 17 checks passed");
             expectStatus(200, "DELETE", "/admin/bijoy/session", "session=" + longSession.group(1));
             expandedSelection();
+            mixedSequentialUploads();
+            String duplicateOperation = identifier(send("POST", "/admin/bijoy/reservation", new byte[0], MIME, true), "operation");
+            var duplicate = sendDiscovery("/admin/bijoy/discover?name=LEGACY.docx&operation=add", input, duplicateOperation);
+            if (duplicate.statusCode() != 409
+                    || !duplicate.headers().firstValue("X-Document-Conflict").orElse("").equals("duplicate-filename")) {
+                throw new AssertionError("Reviewed duplicate was not rejected before review");
+            }
+            System.out.println("Reviewed duplicate HTTP: 1 check passed");
+            String limitOperation = identifier(send("POST", "/admin/bijoy/reservation", new byte[0], MIME, true), "operation");
+            var overGroups = sendDiscovery("/admin/bijoy/discover?name=over.docx&operation=add",
+                    DocxTextExtractorTests.bijoyCapacityFixture(513, true), limitOperation);
+            if (overGroups.statusCode() != 413
+                    || !overGroups.headers().firstValue("X-Bijoy-Candidate-Limit").orElse("").equals("512")) {
+                throw new AssertionError("Missing DOCX candidate-limit identification");
+            }
+            System.out.println("DOCX candidate-limit HTTP: 1 check passed");
         }
         discoveryBudget();
+    }
+
+    private static void mixedSequentialUploads() throws Exception {
+        String[] filenames = {"queue.txt", "queue.pdf", "queue.docx"};
+        String[] words = {"lanternwake", "silverglint", "moonquill"};
+        String[] types = {"text/plain; charset=utf-8", "application/pdf", MIME};
+        byte[][] documents = {words[0].getBytes(StandardCharsets.UTF_8),
+                PdfTextExtractorTests.pdf(words[1]), DocxTextExtractorTests.documentWithText(words[2])};
+        for (int i = 0; i < filenames.length; i++) {
+            String filename = filenames[i];
+            var uploaded = send("POST", "/admin/documents?name=" + filename, documents[i], types[i], true);
+            var search = send("GET", "/search?q=" + words[i], new byte[0], types[i], false);
+            var download = HttpRequest.newBuilder(URI.create("http://127.0.0.1:8080/document/download?name=" + filename)).GET().build();
+            var original = CLIENT.send(download, HttpResponse.BodyHandlers.ofByteArray());
+            if (uploaded.statusCode() != 201 || search.statusCode() != 200 || !search.body().contains(filename)
+                    || original.statusCode() != 200 || !java.util.Arrays.equals(documents[i], original.body())) {
+                throw new AssertionError("Sequential upload, immediate retrieval or original integrity failed: " + filename);
+            }
+        }
+        System.out.println("Mixed sequential upload, retrieval and original integrity HTTP: 3 checks passed");
     }
 
     private static void expandedSelection() throws Exception {

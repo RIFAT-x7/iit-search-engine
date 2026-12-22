@@ -18,6 +18,11 @@
 .admin-page input[type="file"] { display: block; max-width: 100%; width: 100%; margin-top: 8px; padding: 10px; border: 1px dashed #aab6cd; border-radius: 9px; font-size: 0.8rem; background: #fafbfe; }
 .admin-page input::file-selector-button { min-height: 36px; margin-right: 12px; padding: 6px 10px; border: 1px solid #c7c6e7; border-radius: 6px; color: var(--indigo-dark); background: white; cursor: pointer; }
 .file-selection { color: var(--muted); min-height: 1.5rem; font-size: 0.8rem; margin: 10px 0 18px; }
+#upload-bijoy-option:not([hidden]) { display: block; margin-bottom: 16px; }
+.upload-queue { padding: 0; margin: 14px 0; list-style: none; }
+.upload-queue li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.upload-queue li span { min-width: 0; flex: 1 1 12rem; overflow-wrap: anywhere; font-size: 0.82rem; }
+.upload-queue button { min-height: 36px; }
 .live-index-note { display: flex; gap: 10px; border-top: 1px solid var(--line); margin-top: 24px; padding-top: 16px; }
 .live-index-note p { margin: 0; color: var(--muted); font-size: 0.78rem; }
 .inventory-card .section-heading { flex-wrap: wrap; }

@@ -1,5 +1,6 @@
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
+import edu.du.iit.spl1.docworker.protocol.BijoyRequest;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -249,7 +250,10 @@ final class AdminDocumentHandler implements HttpHandler {
         } catch (BodyTooLarge oversized) {
             error(exchange, 413, "A document or preview limit was exceeded.");
         } catch (FileAlreadyExistsException duplicate) {
+            exchange.getResponseHeaders().set("X-Document-Conflict", "duplicate-filename");
             error(exchange, 409, "A document with that name already exists.");
+        } catch (DocumentStore.CollectionLimitException limit) {
+            error(exchange, 413, "Managed collection resource limit exceeded.");
         } catch (NoSuchFileException missing) {
             error(exchange, 404, "The replacement target no longer exists.");
         } catch (DocumentExtractionException extraction) {
@@ -259,7 +263,8 @@ final class AdminDocumentHandler implements HttpHandler {
                 case DOC_INVALID_CONVERSION_SELECTION ->
                         error(exchange, 409, "The document selection is stale. Discover it again.");
                 case DOCX_CANDIDATE_LIMIT ->
-                        error(exchange, 413, "DOCX exceeds the eligible Bijoy group limit.");
+                        candidateLimit(exchange, DocxBijoySelection.MAX_GROUPS);
+                case DOC_CANDIDATE_LIMIT -> candidateLimit(exchange, BijoyRequest.MAX_GROUPS);
                 case DOCX_INPUT_LIMIT, DOCX_ARCHIVE_LIMIT, DOCX_XML_LIMIT, DOCX_TEXT_LIMIT,
                         DOCX_TOKEN_LIMIT, DOC_INPUT_LIMIT, DOC_TEXT_LIMIT, DOC_TOKEN_LIMIT ->
                         error(exchange, 413, "Document extraction resource limit exceeded.");
@@ -342,8 +347,11 @@ final class AdminDocumentHandler implements HttpHandler {
                     error(exchange, 413, "Document extraction resource limit exceeded.");
             case PARSER_FAILURE, DOCX_PARSER_FAILURE ->
                     error(exchange, 503, "Document extraction is unavailable.");
-            case INVALID_DOC, DOC_INPUT_LIMIT, DOC_TEXT_LIMIT, DOC_TOKEN_LIMIT, DOC_PARSER_FAILURE ->
-                    error(exchange, 500, "Document operation failed.");
+            case INVALID_DOC -> error(exchange, 400, "Invalid or unsupported document content.");
+            case DOC_INPUT_LIMIT, DOC_TEXT_LIMIT, DOC_TOKEN_LIMIT ->
+                    error(exchange, 413, "Document extraction resource limit exceeded.");
+            case DOC_CANDIDATE_LIMIT -> candidateLimit(exchange, BijoyRequest.MAX_GROUPS);
+            case DOC_PARSER_FAILURE -> error(exchange, 500, "Document operation failed.");
         }
     }
 
@@ -354,6 +362,11 @@ final class AdminDocumentHandler implements HttpHandler {
         try {
             if (Long.parseLong(value) > store.getMaxDocumentBytes()) { throw new BodyTooLarge(); }
         } catch (NumberFormatException invalid) { throw new IllegalArgumentException(); }
+    }
+
+    private static void candidateLimit(HttpExchange exchange, int limit) throws IOException {
+        exchange.getResponseHeaders().set("X-Bijoy-Candidate-Limit", Integer.toString(limit));
+        error(exchange, 413, "Document exceeds the eligible Bijoy group limit.");
     }
 
     private static void error(HttpExchange exchange, int code, String message) throws IOException {
