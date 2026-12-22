@@ -1,4 +1,4 @@
-param([switch] $PrepareOnly, [switch] $SmokeTest)
+param([switch] $PrepareOnly, [switch] $SmokeTest, [switch] $CapacityFixtures)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'HttpRunnerSupport.ps1')
@@ -29,6 +29,11 @@ foreach ($name in 'Bijoy Bangla.doc', 'Unicode Bangla + Bijoy Bangla + English.d
     if (Test-Path -LiteralPath $source -PathType Leaf) {
         Copy-Item -LiteralPath $source -Destination "$demo/fixtures/review"
     } else { Write-Warning "Optional local DOC fixture missing: $name" }
+}
+if ($CapacityFixtures) {
+    & $java '-XX:-UsePerfData' "-Djava.io.tmpdir=$demo/tmp" -cp $classpath Phase7fCapacityTests fixtures "$demo/fixtures/capacity"
+    if ($LASTEXITCODE -ne 0) { throw "Capacity fixture generation failed (exit $LASTEXITCODE)." }
+    Write-Host "Capacity fixtures: $demo/fixtures/capacity"
 }
 Write-Host "Disposable acceptance directory: $demo"
 Write-Host "Fixture folders: $demo/fixtures/batch-20, $demo/fixtures/review and $demo/fixtures/rejected"

@@ -81,7 +81,7 @@ public class SearchServer {
                             Path.of(System.getenv("IIT_DOC_WORKER_JAVA")),
                             Long.parseLong(System.getenv("IIT_DOC_WORKER_JAVA_SIZE")),
                             System.getenv("IIT_DOC_WORKER_JAVA_SHA256"), System.getenv("IIT_DOC_WORKER_MANIFEST_SHA256"));
-                    store = DocumentStore.openRestrictedDoc(Path.of(collection), DocumentStore.DEFAULT_MAX_DOCUMENT_BYTES, worker);
+                    store = DocumentStore.openRestrictedDoc(Path.of(collection), worker);
                 } else {
                     store = mixed ? DocumentStore.openMixed(Path.of(collection)) : new DocumentStore(Path.of(collection));
                 }
@@ -101,8 +101,8 @@ public class SearchServer {
                 case "data/showcase" -> "showcase";
                 default -> "default";
             };
-            Map<String, BrowserAsset> assets = loadBrowserAssets(managed, collectionMode);
-            Map<String, BrowserAsset> readerAssets = lan == null ? null : loadBrowserAssets(false, "lan-read");
+            Map<String, BrowserAsset> assets = loadBrowserAssets(store, collectionMode);
+            Map<String, BrowserAsset> readerAssets = lan == null ? null : loadBrowserAssets(null, "lan-read");
             local = Listener.open(LOCAL);
             serveReads(local.server(), engine, assets, null);
             if (lan != null) {
@@ -201,16 +201,24 @@ public class SearchServer {
 
     private record BrowserAsset(String content, String mediaType) { }
 
-    private static Map<String, BrowserAsset> loadBrowserAssets(boolean managed, String mode) throws IOException {
+    private static Map<String, BrowserAsset> loadBrowserAssets(DocumentStore store, String mode) throws IOException {
         Map<String, BrowserAsset> assets = new HashMap<>();
         loadBrowserAsset(assets, "index.html", "/", mode);
         for (String file : List.of("app.js", "styles.css", "reader.html", "reader.js", "highlight.js", "document-ui.js")) {
             loadBrowserAsset(assets, file, "/" + file, mode);
         }
-        if (managed) {
+        if (store != null) {
             for (String file : List.of("admin.html", "admin.js", "admin.css")) {
                 loadBrowserAsset(assets, file, "/" + file, mode);
             }
+            BrowserAsset admin = assets.get("/admin.html");
+            String limits = java.util.stream.Stream.of(DocumentFormat.TXT, DocumentFormat.PDF,
+                    DocumentFormat.DOCX, DocumentFormat.DOC)
+                    .map(format -> Integer.toString(store.maxDocumentBytes(format)))
+                    .collect(java.util.stream.Collectors.joining(","));
+            assets.put("/admin.html", new BrowserAsset(
+                    admin.content().replace("data-upload-limits=\"\"", "data-upload-limits=\"" + limits + "\""),
+                    admin.mediaType()));
         }
         return Map.copyOf(assets);
     }

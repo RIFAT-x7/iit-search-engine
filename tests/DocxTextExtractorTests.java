@@ -467,17 +467,11 @@ final class DocxTextExtractorTests {
             expect(DocumentExtractionException.Reason.UNSUPPORTED_DOCX, zip64);
         });
         run("Original-byte limit is inclusive", () -> {
-            var f = fixture(p("Readable"));
-            String pic = "word/media/padding.png";
-            f.parts.put(pic, paddedPng(32));
-            int limit = 1_048_576;
-            int needed = limit - zip(f.parts, Set.of(pic)).length + 32;
-            f.parts.put(pic, paddedPng(needed));
-            byte[] exact = zip(f.parts, Set.of(pic));
+            int limit = DocxTextExtractor.MAX_INPUT;
+            byte[] exact = largeStoredFixture(limit, "Readable");
             equal(limit, exact.length);
             equal("Readable", extract(exact));
-            f.parts.put(pic, paddedPng(needed + 1));
-            byte[] over = zip(f.parts, Set.of(pic));
+            byte[] over = largeStoredFixture(limit + 1, "Readable");
             equal(limit + 1, over.length);
             expect(DocumentExtractionException.Reason.DOCX_INPUT_LIMIT, over);
         });
@@ -630,24 +624,24 @@ final class DocxTextExtractorTests {
             text.write("\ude00");
             equal("😀", text.finish());
         });
-        run("POI read guard can reject a preflight-valid highly compressed member", () -> {
+        run("Validated highly compressible text is extracted without a second inflation", () -> {
             byte[] latter = zip(fixture(p("a".repeat(190_000))).parts);
-            expect(DocumentExtractionException.Reason.DOCX_PARSER_FAILURE, latter);
+            equal("a".repeat(190_000), extract(latter));
             equal("Readable", extract(goodZip()));
         });
-        run("Repeated success, constructor failure and late failure leave no owned files", () -> {
+        run("Repeated compressed success and late failure leave no owned files", () -> {
             Path temp = Path.of(System.getProperty("java.io.tmpdir"));
             List<String> before = names(temp);
             var metadata = fixture(p("Readable"));
             metadata.put(CT, string(metadata.parts.get(CT)).replace("</Types>",
                     "<!--" + "a".repeat(190_000) + "--></Types>"));
-            byte[] packageFailure = zip(metadata.parts);
-            byte[] constructorFailure = zip(fixture(p("a".repeat(190_000))).parts);
+            byte[] compressedMetadata = zip(metadata.parts);
+            byte[] compressedText = zip(fixture(p("a".repeat(190_000))).parts);
             byte[] late = zip(fixture(p("Readable") + "<w:p>" + field("begin") + "</w:p>").parts);
             for (int i = 0; i < 3; i++) {
                 equal("Readable", extract(goodZip()));
-                expect(DocumentExtractionException.Reason.DOCX_PARSER_FAILURE, packageFailure);
-                expect(DocumentExtractionException.Reason.DOCX_PARSER_FAILURE, constructorFailure);
+                equal("Readable", extract(compressedMetadata));
+                equal("a".repeat(190_000), extract(compressedText));
                 expect(DocumentExtractionException.Reason.INVALID_DOCX, late);
             }
             equal("Readable", extract(goodZip()));
@@ -868,6 +862,46 @@ final class DocxTextExtractorTests {
             body.append("</w:p>");
         }
         return zip(fixture(body.toString()).parts);
+    }
+
+    static byte[] largeStoredFixture(int size, String text) throws IOException {
+        var f = fixture(p(text));
+        var stored = new java.util.HashSet<String>();
+        int count = (size + 1_999_999) / 2_000_000;
+        for (int index = 0; index < count; index++) {
+            String name = "word/media/fixture" + index + ".png";
+            f.parts.put(name, sizedPng(128));
+            f.relations(rel("fixture" + index, R + "image", "media/fixture" + index + ".png", null));
+            stored.add(name);
+        }
+        int remaining = size - zip(f.parts, stored).length;
+        for (String name : new java.util.TreeSet<>(stored)) {
+            int added = Math.min(remaining, 2_000_000 - 128);
+            f.parts.put(name, sizedPng(128 + added));
+            remaining -= added;
+        }
+        if (remaining != 0) { throw new IllegalArgumentException("Fixture size cannot be represented"); }
+        return zip(f.parts, stored);
+    }
+
+    // Keep PNGs valid by putting deterministic filler in an ancillary chunk before IEND.
+    private static byte[] sizedPng(int size) throws IOException {
+        byte[] base = png();
+        int length = size - base.length - 12;
+        byte[] payload = new byte[length];
+        var result = new ByteArrayOutputStream(size);
+        var out = new java.io.DataOutputStream(result);
+        out.write(base, 0, base.length - 12);
+        out.writeInt(length);
+        byte[] type = {'r', 'a', 'N', 'd'};
+        out.write(type);
+        out.write(payload);
+        var crc = new java.util.zip.CRC32();
+        crc.update(type);
+        crc.update(payload);
+        out.writeInt((int) crc.getValue());
+        out.write(base, base.length - 12, 12);
+        return result.toByteArray();
     }
 
     static byte[] capacityPaddedFixture(int size, boolean stored) throws IOException {

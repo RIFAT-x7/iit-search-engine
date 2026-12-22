@@ -364,7 +364,7 @@ public class PdfTextExtractorTests {
         rejects(DocumentExtractionException.Reason.INPUT_LIMIT, () -> extract(oneMore));
     }
 
-    private static byte[] paddedPdf(int bytes) throws IOException {
+    static byte[] paddedPdf(int bytes) throws IOException {
         return fixture(doc -> {
             addPage(doc, regularFont(doc), "Within byte limit");
             PDStream padding = new PDStream(doc);

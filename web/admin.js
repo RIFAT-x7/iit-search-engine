@@ -12,7 +12,15 @@
     const collection = DocumentUi.mode(document.body.dataset.collectionMode);
     const choices = collection.doc ? "TXT, PDF, DOCX or DOC" : collection.mixed ? "TXT, PDF or DOCX" : "TXT";
     const MAX_QUEUE_FILES = 25;
-    const MAX_BYTES = 1024 * 1024;
+    const formatOrder = ["TXT", "PDF", "DOCX", "DOC"];
+    const limits = document.body.dataset.uploadLimits?.split(",").map(Number);
+    const uploadLimits = limits?.length === formatOrder.length
+        && limits.every(value => Number.isSafeInteger(value) && value > 0)
+        ? new Map(formatOrder.map((name, index) => [name, limits[index]])) : new Map();
+
+    function formatLimit(bytes) {
+        return (bytes / (1024 * 1024)) + " MiB (" + bytes.toLocaleString("en-US") + " bytes)";
+    }
     let token = null, unlocked = false, busy = false, generation = 0, controller = null;
     let names = [], inventoryReady = false, target = null, uncertain = false, pendingMutation = false;
     let actionButtons = [];
@@ -33,8 +41,12 @@
     if (collection.mixed) {
         byId("upload-bijoy-option").hidden = false;
         byId("upload-label").textContent = "Choose documents";
-        byId("upload-formats").textContent = "Choose up to " + MAX_QUEUE_FILES + " files (" + choices
-            + "), each up to 1 MiB (1,048,576 bytes). Original bytes are preserved.";
+    }
+    if (collection.managed && uploadLimits.size) {
+        const admitted = formatOrder.filter(format => supportedFormat("file." + format));
+        const sizes = admitted.map(format => format + " " + formatLimit(uploadLimits.get(format)));
+        byId("upload-formats").textContent = "Choose up to " + MAX_QUEUE_FILES + " files. Limits per file: "
+            + sizes.join("; ") + ". Original bytes are preserved.";
     }
 
     function supportedFormat(name) {
@@ -148,15 +160,28 @@
         controls();
     }
     class HttpFailure extends Error {
-        constructor(code, candidateLimit = null, duplicate = false) {
+        constructor(code, candidateLimit = null, duplicate = false, reason = "") {
             super("Request rejected");
             this.code = code;
             this.candidateLimit = candidateLimit;
             this.duplicate = duplicate;
+            this.reason = reason;
         }
     }
     function authorizationRejected(error) {
         return error instanceof HttpFailure && (error.code === 401 || error.code === 403);
+    }
+    function resourceMessage(error) {
+        if (!(error instanceof HttpFailure)) { return ""; }
+        if (error.code === 413) {
+            if (error.reason === "upload-size") { return "The file exceeds the upload size limit for its format."; }
+            if (error.reason === "extracted-text") { return "The extracted text is too large. Split the document and try again."; }
+        }
+        if (error.code === 503) {
+            if (error.reason === "worker-timeout") { return "The DOC worker ran out of time. Try a smaller or simpler DOC file."; }
+            if (error.reason === "parser-unavailable") { return "The text extractor could not read this document. Try saving a new copy."; }
+        }
+        return "";
     }
     function discoveryMessage(error) {
         if (error instanceof HttpFailure) {
@@ -164,7 +189,9 @@
                 return "This document exceeds the limit of " + error.candidateLimit
                     + " eligible Bijoy groups. Choose a smaller document or split it into parts and review each part.";
             }
-            if (error.code === 413) { return "A document or extraction limit was exceeded. Try a smaller file."; }
+            if (error.code === 413 || error.code === 503) {
+                return resourceMessage(error) || (error.code === 413 ? "A document or extraction limit was exceeded. Try a smaller file." : "Discovery is unavailable. Try again after checking the server.");
+            }
             if (error.duplicate) { return "The filename conflicts with an existing document."; }
             if (error.code === 409) { return "Review is busy, expired or unavailable. Start a new review."; }
         }
@@ -179,7 +206,7 @@
             options.body = file; // File/Blob bytes go directly to fetch, without text conversion.
         }
         const response = await fetch(url, options);
-        if (!response.ok) { throw new HttpFailure(response.status); }
+        if (!response.ok) { throw new HttpFailure(response.status, null, false, response.headers.get("X-Document-Rejection")); }
         if (response.status !== (method === "POST" ? 201 : 200)
                 || response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
             throw new Error("Unexpected response");
@@ -263,7 +290,8 @@
         if (mutation && !rejected) {
             uncertain = true;
             inventoryReady = false;
-            message("The change's completion is uncertain. It was not retried. Refresh the inventory and check the affected document before another change.", "warning");
+            const resource = resourceMessage(error);
+            message((resource ? resource + " " : "") + "The change's completion is uncertain. It was not retried. Refresh the inventory and check the affected document before another change.", "warning");
         } else if (mutation) {
             const explanations = { 400: "The server rejected the filename or document content. Check the selected " + choices + " file.",
                 404: "The target document no longer exists. Refresh the inventory.",
@@ -272,7 +300,7 @@
                 415: "The server rejected the media type. Choose a supported " + choices + " file.",
                 422: "Selected text could not be converted. Discover the document again and change the selection." };
             if (error.code === 404 || error.code === 409) { inventoryReady = false; }
-            message(explanations[error.code], "error");
+            message(resourceMessage(error) || explanations[error.code], "error");
         } else {
             inventoryReady = false;
             message("Inventory could not be loaded. Displayed names, if any, are from the last confirmed refresh. Try Refresh inventory.", "warning");
@@ -290,8 +318,11 @@
         finally { finish(operation); }
     }
     function queueFileError(file) {
-        if (!supportedFormat(file.name)) { return "Choose a supported " + choices + " file."; }
-        if (file.size > MAX_BYTES) { return "Choose a file no larger than 1 MiB (1,048,576 bytes)."; }
+        const format = supportedFormat(file.name);
+        if (!format) { return "Choose a supported " + choices + " file."; }
+        const limit = uploadLimits.get(format.label);
+        if (!limit) { return "Upload limits are unavailable. Reload the Document Manager."; }
+        if (file.size > limit) { return "Choose a " + format.label + " file no larger than " + formatLimit(limit) + "."; }
         return "";
     }
     function validFile(file) {
@@ -541,7 +572,7 @@
                 const candidateLimit = response.status === 413
                     && response.headers.get("X-Bijoy-Candidate-Limit") === expectedLimit ? expectedLimit : null;
                 const duplicate = response.status === 409 && response.headers.get("X-Document-Conflict") === "duplicate-filename";
-                throw new HttpFailure(response.status, candidateLimit, duplicate);
+                throw new HttpFailure(response.status, candidateLimit, duplicate, response.headers.get("X-Document-Rejection"));
             }
             const data = await response.json();
             if (operation.id !== generation) { return; }
@@ -624,7 +655,7 @@
             const response = await fetch("/admin/bijoy/" + action, { method: "POST", headers: {
                 Authorization: "Bearer " + token, "Content-Type": "application/x-www-form-urlencoded"
             }, body: body.toString(), signal: controller.signal, cache: "no-store", credentials: "omit", redirect: "error" });
-            if (!response.ok) { throw new HttpFailure(response.status); }
+            if (!response.ok) { throw new HttpFailure(response.status, null, false, response.headers.get("X-Document-Rejection")); }
             const data = await response.json();
             if (operation.id !== generation || revision !== selectionRevision || key !== selectedKey()) { return; }
             if (action === "preview" && bijoySession !== id) { return; }
@@ -689,7 +720,7 @@
                         413: "Preview exceeds the permitted size. Review fewer groups or use a smaller document.",
                         422: "Selected text has unresolved conversion. Use Advanced review to change the selection."
                     };
-                    message(errors[code] || "Preview unavailable or incomplete. Retry the preview or cancel the review.", "error");
+                    message(resourceMessage(error) || errors[code] || "Preview unavailable or incomplete. Retry the preview or cancel the review.", "error");
                 }
             }
         } finally {

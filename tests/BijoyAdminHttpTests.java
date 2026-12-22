@@ -58,7 +58,7 @@ final class BijoyAdminHttpTests {
             if (send("DELETE", "/admin/bijoy/session", ("session=" + matcher.group(1)).getBytes(StandardCharsets.US_ASCII), type, true).statusCode() != 409) {
                 throw new AssertionError("Consumed session cancelled");
             }
-            var oversized = send("POST", route, new byte[1_048_577], MIME, true);
+            var oversized = send("POST", route, new byte[DocxTextExtractor.MAX_INPUT + 1], MIME, true);
             if (oversized.statusCode() != 413 || oversized.headers().firstValue("X-Bijoy-Candidate-Limit").isPresent()) {
                 throw new AssertionError("Oversized upload accepted");
             }

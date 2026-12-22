@@ -39,7 +39,6 @@ import org.apache.commons.compress.archivers.zip.ZipFile;
 import org.apache.commons.compress.utils.SeekableInMemoryByteChannel;
 import org.apache.poi.openxml4j.exceptions.InvalidFormatException;
 import org.apache.poi.openxml4j.opc.OPCPackage;
-import org.apache.poi.openxml4j.util.ZipArchiveThresholdInputStream;
 import org.apache.poi.openxml4j.util.ZipFileZipEntrySource;
 import org.apache.poi.xwpf.usermodel.IBodyElement;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
@@ -49,7 +48,7 @@ import org.apache.xmlbeans.XmlCursor;
 import org.apache.xmlbeans.XmlObject;
 
 final class DocxTextExtractor {
-    private static final int MAX_INPUT = 1_048_576;
+    static final int MAX_INPUT = 5 * 1024 * 1024;
     private static final int MAX_ENTRIES = 128;
     private static final int MAX_MEMBER = 2_097_152;
     private static final int MAX_INFLATED = 8_388_608;
@@ -105,8 +104,9 @@ final class DocxTextExtractor {
             try (var channel = new SeekableInMemoryByteChannel(snapshot);
                  var zip = ZipFile.builder().setSeekableByteChannel(channel).setUseUnicodeExtraFields(false).get()) {
                 verifyZipView(zip, members);
-                int mainFieldMarkers = validatePackage(inflate(snapshot, members));
-                return extractPackage(zip, mainFieldMarkers, conversion);
+                var parts = inflate(snapshot, members);
+                int mainFieldMarkers = validatePackage(parts);
+                return extractPackage(zip, parts, mainFieldMarkers, conversion);
             }
         } catch (DocumentExtractionException e) {
             // Resource closures can attach library exceptions to the original failure.
@@ -118,9 +118,9 @@ final class DocxTextExtractor {
         }
     }
 
-    private static String extractPackage(ZipFile zip, int mainFieldMarkers, LegacyConversion conversion)
-            throws DocumentExtractionException {
-        try (var source = new GuardedSource(zip);
+    private static String extractPackage(ZipFile zip, Map<String, byte[]> parts, int mainFieldMarkers,
+                                         LegacyConversion conversion) throws DocumentExtractionException {
+        try (var source = new ValidatedSource(zip, parts);
              OPCPackage pkg = OPCPackage.open(source);
              XWPFDocument document = new XWPFDocument(pkg)) {
             var body = document.getDocument().getBody();
@@ -142,51 +142,21 @@ final class DocxTextExtractor {
         }
     }
 
-    private static final class GuardedSource extends ZipFileZipEntrySource {
-        private final Set<ZipArchiveThresholdInputStream> streams = new HashSet<>();
-        private boolean closed;
-        private boolean closeFailed;
+    private static final class ValidatedSource extends ZipFileZipEntrySource {
+        private final Map<String, byte[]> parts;
 
-        GuardedSource(ZipFile zip) { super(zip); }
-
-        @Override
-        public InputStream getInputStream(ZipArchiveEntry entry) throws IOException {
-            // The source overload is read-only and seekable but does not add this guard.
-            InputStream raw = super.getInputStream(entry);
-            try {
-                var guarded = new ZipArchiveThresholdInputStream(raw) {
-                    @Override
-                    public void close() throws IOException {
-                        if (!streams.contains(this)) { return; }
-                        try {
-                            super.close();
-                            streams.remove(this);
-                        } catch (IOException | RuntimeException e) {
-                            closeFailed = true;
-                            throw e;
-                        }
-                    }
-                };
-                streams.add(guarded);
-                return guarded;
-            } catch (RuntimeException e) {
-                raw.close();
-                throw e;
-            }
+        ValidatedSource(ZipFile zip, Map<String, byte[]> parts) {
+            super(zip);
+            this.parts = parts;
         }
 
         @Override
-        public void close() throws IOException {
-            if (!closed) {
-                closed = true;
-                // Cover streams left open by OPC metadata parsers, even on constructor failure.
-                for (var stream : List.copyOf(streams)) {
-                    try { stream.close(); } catch (IOException | RuntimeException e) { closeFailed = true; }
-                }
-                try { super.close(); } catch (IOException | RuntimeException e) { closeFailed = true; }
-            }
-            // POI's read-only revert can swallow close I/O errors. Report them on our close too.
-            if (closeFailed) { throw new IOException("DOCX package cleanup failed."); }
+        public InputStream getInputStream(ZipArchiveEntry entry) throws IOException {
+            // Only bytes already inflated under the per-member and aggregate caps,
+            // checked for CRC and validated as an allowed package part reach POI.
+            byte[] bytes = parts.get(entry.getName());
+            if (isClosed() || bytes == null) { throw new IOException("DOCX part is unavailable."); }
+            return new ByteArrayInputStream(bytes);
         }
     }
 

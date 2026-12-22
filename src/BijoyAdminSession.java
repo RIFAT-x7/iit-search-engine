@@ -11,7 +11,6 @@ import java.util.concurrent.TimeUnit;
 
 /** One bounded upload, reserved before its request body is read. */
 final class BijoyAdminSession implements AutoCloseable {
-    private static final int MAX_BYTES = 1_048_576;
     private static final long LIFETIME = TimeUnit.MINUTES.toNanos(5);
     private final DocumentStore store;
     private final LegacyDocAdapter worker;
@@ -139,8 +138,9 @@ final class BijoyAdminSession implements AutoCloseable {
                 }
             }
             if (!replace) { store.requireAvailableName(name); }
-            byte[] bytes = input.readNBytes(Math.min(MAX_BYTES, store.getMaxDocumentBytes()) + 1);
-            if (bytes.length == 0 || bytes.length > Math.min(MAX_BYTES, store.getMaxDocumentBytes())) {
+            int limit = store.maxDocumentBytes(format);
+            byte[] bytes = input.readNBytes(limit + 1);
+            if (bytes.length == 0 || bytes.length > limit) {
                 throw new IllegalArgumentException("Document size invalid");
             }
             String binding;

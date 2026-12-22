@@ -26,6 +26,7 @@ final class DocumentExtractionException extends IOException {
         DOC_TEXT_LIMIT("DOC exceeds an extraction resource limit."),
         DOC_CANDIDATE_LIMIT("DOC exceeds the eligible Bijoy group limit."),
         DOC_TOKEN_LIMIT("DOC exceeds the token position limit."),
+        DOC_WORKER_TIMEOUT("DOC worker exceeded its time limit."),
         DOC_PARSER_FAILURE("DOC text extraction or resource cleanup failed."),
         DOC_INVALID_CONVERSION_OPTIONS("Unsupported DOC legacy conversion options."),
         DOC_INVALID_CONVERSION_SELECTION("DOC legacy conversion selection is stale or ineligible."),

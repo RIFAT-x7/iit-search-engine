@@ -11,7 +11,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const file = (name = "notice.txt", size = 40) => ({ name, size });
 
 function client(mode = "managed") {
-    const document = { activeElement: null, body: { dataset: { collectionMode: mode } } };
+    const document = { activeElement: null, body: { dataset: { collectionMode: mode, uploadLimits: mode === "managed" ? "1048576,1048576,1048576,1048576" : "1048576,1048576,5242880,1048576" } } };
     function element(tag = "div") {
         return {
             tagName: tag, children: [], listeners: {}, attributes: {}, dataset: {}, hidden: false, disabled: false,
@@ -772,7 +772,7 @@ async function main() {
             const page = client(mode);
             assert.equal(/\.doc,/.test(page.get("upload-file").accept), mode === "managed-bijoy-doc");
             if (mode !== "managed") {
-                assert.equal(/or DOC\b/.test(page.get("upload-formats").textContent), mode === "managed-bijoy-doc");
+                assert.equal(/\bDOC 1 MiB/.test(page.get("upload-formats").textContent), mode === "managed-bijoy-doc");
             }
         }
         assert.match(html, /<input[^>]+id="upload-file"[^>]+multiple/);
@@ -796,6 +796,33 @@ async function main() {
             assert.match(page.get("upload-queue").textContent, expected);
             assert.doesNotMatch(page.get("upload-queue").textContent, /internal diagnostic/);
             assert.equal(page.get("bijoy-panel").hidden, true);
+        }
+    });
+    await test("The advertised DOCX limit is inclusive and leaves other format limits intact", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        page.choose("upload-file", [file("large.pdf", 1048577), file("over.docx", 5242881), file("exact.docx", 5242880)]);
+        const pending = page.submit("upload-form");
+        assert.equal(page.requests[1].options.body.name, "exact.docx");
+        await acceptUpload(page, 1, "exact.docx", ["exact.docx"]);
+        await pending;
+        assert.match(page.get("upload-formats").textContent, /DOCX 5 MiB/);
+        assert.match(page.get("upload-queue").textContent, /PDF file no larger than 1 MiB/);
+        assert.match(page.get("upload-queue").textContent, /DOCX file no larger than 5 MiB/);
+        assert.match(page.get("queue-summary").textContent, /1 uploaded, 2 failed/);
+    });
+    await test("Safe rejection indicators identify upload size, extraction size, parser failure and worker timeout", async () => {
+        for (const [status, reason, message] of [[413, "upload-size", /upload size/],
+            [413, "extracted-text", /extracted text is too large/],
+            [503, "parser-unavailable", /text extractor/], [503, "worker-timeout", /worker ran out of time/]]) {
+            const page = client("managed-bijoy-doc"); await page.unlock();
+            page.choose("upload-file", file("review.doc"));
+            page.get("upload-bijoy").checked = true;
+            const pending = page.submit("upload-form");
+            page.respond(1, { operation: "b".repeat(64) }); await tick();
+            page.respond(2, { error: "private details" }, status, undefined, { "X-Document-Rejection": reason });
+            await pending;
+            assert.match(page.get("admin-status").textContent, message);
+            assert.doesNotMatch(page.get("admin-status").textContent, /private details/);
         }
     });
     await test("The picker accepts 25 entries, rejects 26 as a whole and allows removal", async () => {

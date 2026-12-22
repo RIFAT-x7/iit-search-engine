@@ -45,7 +45,7 @@ public final class DocumentStore implements AutoCloseable {
     /** Default per-document limit, also checked when opening or reloading files. */
     public static final int DEFAULT_MAX_DOCUMENT_BYTES = 1024 * 1024;
     // Mirror the DOCX extractor's private input cap.
-    private static final int MAX_DOCX_INPUT_BYTES = 1_048_576;
+    static final int DEFAULT_MIXED_DOCUMENT_BYTES = DocxTextExtractor.MAX_INPUT;
     private static final int MAX_MIXED_DOCUMENTS = 100;
     private static final int MAX_MIXED_BYTES = 33_554_432;
     private static final int MAX_MIXED_TEXT_UNITS = 2_000_000;
@@ -60,6 +60,7 @@ public final class DocumentStore implements AutoCloseable {
     private final Path root;
     private final Path work;
     private final int maxDocumentBytes;
+    private final int maxTxtBytes;
     private final Admission admission;
     private final LegacyDocAdapter legacyDoc;
     private final AfterMove afterMove;
@@ -114,7 +115,7 @@ public final class DocumentStore implements AutoCloseable {
 
     /** Opens an explicit core-only TXT, PDF and DOCX collection. */
     public static DocumentStore openMixed(Path directory) throws IOException {
-        return openMixed(directory, DEFAULT_MAX_DOCUMENT_BYTES);
+        return new DocumentStore(directory, DEFAULT_MIXED_DOCUMENT_BYTES, Admission.MIXED, () -> {}, null, DEFAULT_MAX_DOCUMENT_BYTES);
     }
 
     public static DocumentStore openMixed(Path directory, int maxDocumentBytes) throws IOException {
@@ -127,16 +128,27 @@ public final class DocumentStore implements AutoCloseable {
     }
 
     /** Internal opt-in. The caller owns the verified worker adapter and must keep it open. */
+    static DocumentStore openRestrictedDoc(Path directory, LegacyDocAdapter worker) throws IOException {
+        return new DocumentStore(directory, DEFAULT_MIXED_DOCUMENT_BYTES, Admission.RESTRICTED_DOC,
+                () -> {}, Objects.requireNonNull(worker), DEFAULT_MAX_DOCUMENT_BYTES);
+    }
+
     static DocumentStore openRestrictedDoc(Path directory, int limit, LegacyDocAdapter worker) throws IOException {
         return new DocumentStore(directory, limit, Admission.RESTRICTED_DOC, () -> {}, Objects.requireNonNull(worker));
     }
 
     DocumentStore(Path directory, int maxDocumentBytes, Admission admission, AfterMove afterMove,
                   LegacyDocAdapter worker) throws IOException {
+        this(directory, maxDocumentBytes, admission, afterMove, worker, maxDocumentBytes);
+    }
+
+    private DocumentStore(Path directory, int maxDocumentBytes, Admission admission, AfterMove afterMove,
+                          LegacyDocAdapter worker, int maxTxtBytes) throws IOException {
         if (directory == null || maxDocumentBytes < 1) {
             throw new IllegalArgumentException("A directory and positive document size limit are required.");
         }
         this.maxDocumentBytes = maxDocumentBytes;
+        this.maxTxtBytes = maxTxtBytes;
         this.admission = Objects.requireNonNull(admission);
         if ((admission == Admission.RESTRICTED_DOC) != (worker != null)) {
             throw new IllegalArgumentException("Restricted DOC requires an isolated worker.");
@@ -185,6 +197,10 @@ public final class DocumentStore implements AutoCloseable {
     }
 
     public int getMaxDocumentBytes() { return maxDocumentBytes; }
+
+    int maxDocumentBytes(DocumentFormat format) {
+        return inputLimit(format, Integer.MAX_VALUE).bytes();
+    }
 
     boolean admitsMixedFormats() { return admission != Admission.TXT_ONLY; }
 
@@ -305,7 +321,7 @@ public final class DocumentStore implements AutoCloseable {
                     // Exact visible-byte verification established that this canonical
                     // text still represents the original owned by the current generation.
                     IndexedContent unchanged = published.find(name);
-                    preparation.add(name, unchanged.format(), unchanged.copyOriginalBytes(), unchanged.extractedText());
+                    preparation.add(unchanged);
                 }
             }
             candidate = preparation.finish();
@@ -408,7 +424,7 @@ public final class DocumentStore implements AutoCloseable {
         private final SearchEngine.Candidate candidate = engine.new Candidate();
         private long originalBytes;
         private long textUnits;
-        private int remainingPositions = MAX_MIXED_POSITIONS;
+        private int remainingPositions = admission == Admission.TXT_ONLY ? Integer.MAX_VALUE : MAX_MIXED_POSITIONS;
 
         Preparation(int size) throws IOException {
             if (admission != Admission.TXT_ONLY && size > MAX_MIXED_DOCUMENTS) {
@@ -421,16 +437,24 @@ public final class DocumentStore implements AutoCloseable {
         }
 
         void add(String name, DocumentFormat format, byte[] bytes, String text) throws IOException {
-            if (admission != Admission.TXT_ONLY) {
-                if (bytes.length > remainingBytes()) { throw collectionByteLimit(); }
-                originalBytes += bytes.length;
-                textUnits += text.length();
-                if (textUnits > MAX_MIXED_TEXT_UNITS) {
-                    throw new CollectionLimitException("Managed collection exceeds the canonical text limit.");
-                }
-                remainingPositions -= candidate.add(name, format, bytes, text, remainingPositions);
-            } else {
-                candidate.add(name, format, bytes, text, Integer.MAX_VALUE);
+            account(bytes.length, text.length());
+            int positions = candidate.add(name, format, bytes, text, remainingPositions);
+            if (admission != Admission.TXT_ONLY) { remainingPositions -= positions; }
+        }
+
+        void add(IndexedContent original) throws IOException {
+            account(original.originalSize(), original.extractedText().length());
+            int positions = candidate.add(original, remainingPositions);
+            if (admission != Admission.TXT_ONLY) { remainingPositions -= positions; }
+        }
+
+        private void account(int size, int units) throws IOException {
+            if (admission == Admission.TXT_ONLY) { return; }
+            if (size > remainingBytes()) { throw collectionByteLimit(); }
+            originalBytes += size;
+            textUnits += units;
+            if (textUnits > MAX_MIXED_TEXT_UNITS) {
+                throw new CollectionLimitException("Managed collection exceeds the canonical text limit.");
             }
         }
 
@@ -479,13 +503,22 @@ public final class DocumentStore implements AutoCloseable {
         if (!expected.names().equals(new HashSet<>(names))) {
             throw new IOException("Collection changed outside DocumentStore; call reload().");
         }
+        byte[] buffer = new byte[8192];
         for (String name : names) {
             IndexedContent content = expected.find(name);
-            if (!content.hasOriginalBytes(readMatchingSize(root.resolve(name), content.originalSize()))) {
-                throw new IOException("Collection changed outside DocumentStore; call reload().");
+            Path path = root.resolve(name);
+            if (requireRegularFile(path).size() != content.originalSize()) { throw changedCollection(); }
+            try (var channel = Files.newByteChannel(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+                if (!content.matchesOriginal(java.nio.channels.Channels.newInputStream(channel), buffer)) {
+                    throw changedCollection();
+                }
             }
         }
         checkLocations();
+    }
+
+    private static IOException changedCollection() {
+        return new IOException("Collection changed outside DocumentStore; call reload().");
     }
 
     private InputStream byteInput(byte[] bytes) {
@@ -518,19 +551,19 @@ public final class DocumentStore implements AutoCloseable {
 
     private InputLimit inputLimit(DocumentFormat format, int remainingBytes) {
         int parserLimit = switch (format) {
-            case TXT -> maxDocumentBytes;
+            case TXT -> maxTxtBytes;
             case PDF -> PdfTextExtractor.MAX_INPUT_BYTES;
-            case DOCX -> MAX_DOCX_INPUT_BYTES;
+            case DOCX -> DocxTextExtractor.MAX_INPUT;
             case DOC -> Frame.MAX_INPUT;
         };
         if (remainingBytes < Math.min(maxDocumentBytes, parserLimit)) {
             return new InputLimit(remainingBytes, LimitKind.COLLECTION);
         }
-        if (parserLimit < maxDocumentBytes) {
+        if (parserLimit < maxDocumentBytes && format != DocumentFormat.TXT) {
             return new InputLimit(parserLimit, format == DocumentFormat.PDF ? LimitKind.PDF
                     : format == DocumentFormat.DOC ? LimitKind.DOC : LimitKind.DOCX);
         }
-        return new InputLimit(maxDocumentBytes, LimitKind.DOCUMENT);
+        return new InputLimit(Math.min(maxDocumentBytes, parserLimit), LimitKind.DOCUMENT);
     }
 
     private byte[] readInput(InputStream input, DocumentFormat format, String replacedName) throws IOException {

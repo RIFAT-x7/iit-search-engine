@@ -80,7 +80,7 @@ final class AdminDocumentHandler implements HttpHandler {
             }
             int responseCode = 200;
             String response;
-            try (InputStream body = new BoundedBody(exchange.getRequestBody(), store.getMaxDocumentBytes())) {
+            try (InputStream body = exchange.getRequestBody()) {
                 if ("GET".equals(method)) {
                     if (exchange.getRequestURI().getRawQuery() != null || body.read() != -1) {
                         throw new IllegalArgumentException();
@@ -102,9 +102,11 @@ final class AdminDocumentHandler implements HttpHandler {
                                     : "Use raw text/plain UTF-8 content.");
                             return;
                         }
-                        checkContentLength(exchange);
-                        if ("POST".equals(method)) { store.add(name, body); }
-                        else { store.replace(name, body); }
+                        int limit = store.maxDocumentBytes(format);
+                        checkContentLength(exchange, limit);
+                        var upload = new BoundedBody(body, limit);
+                        if ("POST".equals(method)) { store.add(name, upload); }
+                        else { store.replace(name, upload); }
                     }
                     String status = "POST".equals(method) ? "created" : "PUT".equals(method) ? "replaced" : "deleted";
                     responseCode = "POST".equals(method) ? 201 : 200;
@@ -112,7 +114,7 @@ final class AdminDocumentHandler implements HttpHandler {
                             + ",\"filename\":" + SearchServer.jsonString(name) + "}";
                 }
             } catch (BodyTooLarge oversized) {
-                error(exchange, 413, "Document exceeds the byte limit.");
+                documentRejection(exchange, 413, "upload-size", "Document exceeds the byte limit.");
                 return;
             } catch (DocumentStore.CollectionLimitException limit) {
                 error(exchange, 413, "Managed collection resource limit exceeded.");
@@ -181,12 +183,13 @@ final class AdminDocumentHandler implements HttpHandler {
                     error(exchange, 415, "Use the document media type and identity encoding.");
                     return;
                 }
-                checkContentLength(exchange);
+                int limit = store.maxDocumentBytes(format);
+                checkContentLength(exchange, limit);
                 String operationId = singleHeader(exchange, "X-Bijoy-Operation");
                 if (operationId == null || !operationId.matches("[0-9a-f]{64}")) { throw new IllegalArgumentException(); }
                 try {
                     BijoyAdminSession.Discovery result;
-                    try (InputStream body = new BoundedBody(exchange.getRequestBody(), store.getMaxDocumentBytes())) {
+                    try (InputStream body = new BoundedBody(exchange.getRequestBody(), limit)) {
                         result = bijoy.discover(operationId, name, operation.equals("replace"), body);
                     }
                     SearchServer.sendBytes(exchange, discoveryBytes(result), "application/json; charset=utf-8");
@@ -207,7 +210,7 @@ final class AdminDocumentHandler implements HttpHandler {
                 error(exchange, 415, "Use an identity-encoded form.");
                 return;
             }
-            checkContentLength(exchange);
+            checkContentLength(exchange, store.getMaxDocumentBytes());
             byte[] raw = exchange.getRequestBody().readNBytes(16_385);
             if (raw.length > 16_384) { throw new BodyTooLarge(); }
             String form = new String(raw, StandardCharsets.US_ASCII);
@@ -248,7 +251,8 @@ final class AdminDocumentHandler implements HttpHandler {
                 SearchServer.sendJson(exchange, 200, "{\"status\":\"committed\"}");
             }
         } catch (BodyTooLarge oversized) {
-            error(exchange, 413, "A document or preview limit was exceeded.");
+            if (discovery && !(oversized instanceof ResponseTooLarge)) { documentRejection(exchange, 413, "upload-size", "Document exceeds the byte limit."); }
+            else { error(exchange, 413, "A document or preview limit was exceeded."); }
         } catch (FileAlreadyExistsException duplicate) {
             exchange.getResponseHeaders().set("X-Document-Conflict", "duplicate-filename");
             error(exchange, 409, "A document with that name already exists.");
@@ -265,8 +269,10 @@ final class AdminDocumentHandler implements HttpHandler {
                 case DOCX_CANDIDATE_LIMIT ->
                         candidateLimit(exchange, DocxBijoySelection.MAX_GROUPS);
                 case DOC_CANDIDATE_LIMIT -> candidateLimit(exchange, BijoyRequest.MAX_GROUPS);
-                case DOCX_INPUT_LIMIT, DOCX_ARCHIVE_LIMIT, DOCX_XML_LIMIT, DOCX_TEXT_LIMIT,
-                        DOCX_TOKEN_LIMIT, DOC_INPUT_LIMIT, DOC_TEXT_LIMIT, DOC_TOKEN_LIMIT ->
+                case DOCX_TEXT_LIMIT, DOCX_TOKEN_LIMIT, DOC_TEXT_LIMIT, DOC_TOKEN_LIMIT -> textLimit(exchange);
+                case DOCX_PARSER_FAILURE, DOC_PARSER_FAILURE -> parserFailure(exchange);
+                case DOC_WORKER_TIMEOUT -> workerTimeout(exchange);
+                case DOCX_INPUT_LIMIT, DOCX_ARCHIVE_LIMIT, DOCX_XML_LIMIT, DOC_INPUT_LIMIT ->
                         error(exchange, 413, "Document extraction resource limit exceeded.");
                 case INVALID_DOC, INVALID_DOCX, UNSUPPORTED_DOCX, DOCX_NO_MEANINGFUL_TEXT ->
                         error(exchange, 400, "Invalid or unsupported document content.");
@@ -302,7 +308,7 @@ final class AdminDocumentHandler implements HttpHandler {
                 + SearchServer.jsonString(result.format()) + ",\"expiresSeconds\":300,\"groups\":["
                 + String.join(",", groups) + "]}";
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > DISCOVERY_RESPONSE_LIMIT) { throw new BodyTooLarge(); }
+        if (bytes.length > DISCOVERY_RESPONSE_LIMIT) { throw new ResponseTooLarge(); }
         return bytes;
     }
 
@@ -342,26 +348,42 @@ final class AdminDocumentHandler implements HttpHandler {
             case INVALID_PDF, ENCRYPTED_OR_RESTRICTED, NO_MEANINGFUL_TEXT,
                     INVALID_DOCX, UNSUPPORTED_DOCX, DOCX_NO_MEANINGFUL_TEXT ->
                     error(exchange, 400, "Invalid or unsupported document content.");
-            case INPUT_LIMIT, PAGE_LIMIT, TEXT_LIMIT, TOKEN_LIMIT, DOCX_INPUT_LIMIT,
-                    DOCX_ARCHIVE_LIMIT, DOCX_XML_LIMIT, DOCX_TEXT_LIMIT, DOCX_TOKEN_LIMIT, DOCX_CANDIDATE_LIMIT ->
+            case TEXT_LIMIT, TOKEN_LIMIT, DOCX_TEXT_LIMIT, DOCX_TOKEN_LIMIT, DOC_TEXT_LIMIT, DOC_TOKEN_LIMIT -> textLimit(exchange);
+            case PAGE_LIMIT, DOCX_ARCHIVE_LIMIT, DOCX_XML_LIMIT, DOCX_CANDIDATE_LIMIT ->
                     error(exchange, 413, "Document extraction resource limit exceeded.");
-            case PARSER_FAILURE, DOCX_PARSER_FAILURE ->
-                    error(exchange, 503, "Document extraction is unavailable.");
+            case PARSER_FAILURE, DOCX_PARSER_FAILURE, DOC_PARSER_FAILURE -> parserFailure(exchange);
+            case DOC_WORKER_TIMEOUT -> workerTimeout(exchange);
             case INVALID_DOC -> error(exchange, 400, "Invalid or unsupported document content.");
-            case DOC_INPUT_LIMIT, DOC_TEXT_LIMIT, DOC_TOKEN_LIMIT ->
-                    error(exchange, 413, "Document extraction resource limit exceeded.");
+            case INPUT_LIMIT, DOCX_INPUT_LIMIT, DOC_INPUT_LIMIT ->
+                    documentRejection(exchange, 413, "upload-size", "Document exceeds the byte limit.");
             case DOC_CANDIDATE_LIMIT -> candidateLimit(exchange, BijoyRequest.MAX_GROUPS);
-            case DOC_PARSER_FAILURE -> error(exchange, 500, "Document operation failed.");
         }
     }
 
-    private void checkContentLength(HttpExchange exchange) throws BodyTooLarge {
+    private void checkContentLength(HttpExchange exchange, int limit) throws BodyTooLarge {
         if (!exchange.getRequestHeaders().containsKey("Content-Length")) { return; }
         String value = singleHeader(exchange, "Content-Length");
         if (value == null || !value.matches("[0-9]+")) { throw new IllegalArgumentException(); }
         try {
-            if (Long.parseLong(value) > store.getMaxDocumentBytes()) { throw new BodyTooLarge(); }
+            if (Long.parseLong(value) > limit) { throw new BodyTooLarge(); }
         } catch (NumberFormatException invalid) { throw new IllegalArgumentException(); }
+    }
+
+    private static void textLimit(HttpExchange exchange) throws IOException {
+        documentRejection(exchange, 413, "extracted-text", "Document extraction resource limit exceeded.");
+    }
+
+    private static void parserFailure(HttpExchange exchange) throws IOException {
+        documentRejection(exchange, 503, "parser-unavailable", "Document extraction is unavailable.");
+    }
+
+    private static void workerTimeout(HttpExchange exchange) throws IOException {
+        documentRejection(exchange, 503, "worker-timeout", "The DOC worker exceeded its time limit.");
+    }
+
+    private static void documentRejection(HttpExchange exchange, int status, String reason, String message) throws IOException {
+        exchange.getResponseHeaders().set("X-Document-Rejection", reason);
+        error(exchange, status, message);
     }
 
     private static void candidateLimit(HttpExchange exchange, int limit) throws IOException {
@@ -373,7 +395,8 @@ final class AdminDocumentHandler implements HttpHandler {
         SearchServer.sendJson(exchange, code, "{\"error\":" + SearchServer.jsonString(message) + "}");
     }
 
-    private static final class BodyTooLarge extends IOException { }
+    private static class BodyTooLarge extends IOException { }
+    private static final class ResponseTooLarge extends BodyTooLarge { }
     private static final class MalformedBody extends IOException {
         MalformedBody(IOException cause) { super(cause); }
     }

@@ -120,8 +120,7 @@ public class AdminHttpTests {
                 for (String asset : List.of("admin.html", "admin.js", "admin.css")) {
                     var response = get("/" + asset);
                     status(response, 200);
-                    String expected = Files.readString(Path.of("web", asset), StandardCharsets.UTF_8)
-                            .replace("data-collection-mode=\"unconfigured\"", "data-collection-mode=\"managed\"");
+                    String expected = expectedAsset(asset, "managed");
                     check(text(response).equals(expected), "Asset bytes");
                     check(!text(response).contains(TOKEN), "Credential in an asset");
                     check(response.headers().firstValue("Cache-Control").orElse("").equals("no-store"), "Asset cache policy");
@@ -642,8 +641,7 @@ public class AdminHttpTests {
     private static void assertPageMode(String route, String file, String mode) throws Exception {
         var response = get(route);
         status(response, 200);
-        String expected = Files.readString(Path.of("web", file), StandardCharsets.UTF_8)
-                .replace("data-collection-mode=\"unconfigured\"", "data-collection-mode=\"" + mode + "\"");
+        String expected = expectedAsset(file, mode);
         check(expected.contains("data-collection-mode=\"" + mode + "\"")
                 && text(response).equals(expected) && !text(response).contains(TOKEN),
                 "Wrong server-controlled mode or page bytes for " + file);
@@ -654,6 +652,14 @@ public class AdminHttpTests {
                     && header(response, "Content-Security-Policy").contains("frame-ancestors 'none'"),
                     "Manager page security headers");
         }
+    }
+
+    private static String expectedAsset(String file, String mode) throws IOException {
+        String asset = Files.readString(Path.of("web", file), StandardCharsets.UTF_8)
+                .replace("data-collection-mode=\"unconfigured\"", "data-collection-mode=\"" + mode + "\"");
+        if (!file.equals("admin.html")) { return asset; }
+        String limits = mode.equals("managed") ? "1048576,1048576,1048576,1048576" : "1048576,1048576,5242880,1048576";
+        return asset.replace("data-upload-limits=\"\"", "data-upload-limits=\"" + limits + "\"");
     }
 
     private static void overlappingMixedReads(SearchServer.RunningServer server, byte[] original, String canonical)

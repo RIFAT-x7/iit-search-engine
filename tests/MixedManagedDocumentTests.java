@@ -194,17 +194,16 @@ final class MixedManagedDocumentTests {
             expect(IllegalArgumentException.class, () -> store.add("over.pdf", over));
             check(!over.closed && over.available() == 1, "Store consumed beyond cap+1 or closed rejected stream");
         }
-        try (Fixture f = new Fixture(); DocumentStore store = DocumentStore.openMixed(f.root, 1_048_577)) {
+        try (Fixture f = new Fixture(); DocumentStore store = DocumentStore.openMixed(f.root, DocxTextExtractor.MAX_INPUT + 1)) {
             byte[] over = new byte[1_048_577];
             check(expect(DocumentExtractionException.class, () -> store.add("over.pdf", over)).reason()
                     == DocumentExtractionException.Reason.INPUT_LIMIT, "PDF hard cap");
-            check(expect(DocumentExtractionException.class, () -> store.add("over.docx", over)).reason()
+            check(expect(DocumentExtractionException.class, () -> store.add("over.docx", new byte[DocxTextExtractor.MAX_INPUT + 1])).reason()
                     == DocumentExtractionException.Reason.DOCX_INPUT_LIMIT, "DOCX hard cap");
         }
     }
 
     private static void binaryStreamLimit() throws Exception {
-        int parserCap = 1_048_576;
         try (Fixture f = new Fixture(); DocumentStore store = DocumentStore.openMixed(f.root, Integer.MAX_VALUE)) {
             for (String name : List.of("huge.pdf", "huge.docx")) {
                 var stream = new CountingStream(64L * 1024 * 1024);
@@ -213,6 +212,7 @@ final class MixedManagedDocumentTests {
                 var rejected = expect(DocumentExtractionException.class, () -> store.add(name, stream));
                 check(rejected.reason() == reason && !rejected.getMessage().contains(name)
                         && rejected.getCause() == null, "Wrong or unsanitized extractor limit");
+                int parserCap = name.endsWith(".pdf") ? PdfTextExtractor.MAX_INPUT_BYTES : DocxTextExtractor.MAX_INPUT;
                 check(stream.consumed == parserCap + 1 && !stream.closed, "Binary stream read or closed past its bound");
                 check(!Files.exists(f.root.resolve(name)), "Rejected binary became visible");
             }
@@ -223,7 +223,7 @@ final class MixedManagedDocumentTests {
         try (Fixture f = new Fixture()) {
             f.write("a.txt", utf8("published"));
             for (String name : List.of("z.pdf", "z.docx")) {
-                createSizedFile(f.root.resolve(name), 1_048_577);
+                createSizedFile(f.root.resolve(name), name.endsWith(".pdf") ? PdfTextExtractor.MAX_INPUT_BYTES + 1 : DocxTextExtractor.MAX_INPUT + 1);
                 var reason = name.endsWith(".pdf") ? DocumentExtractionException.Reason.INPUT_LIMIT
                         : DocumentExtractionException.Reason.DOCX_INPUT_LIMIT;
                 var failure = expect(DocumentExtractionException.class,

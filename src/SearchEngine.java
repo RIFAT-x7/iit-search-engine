@@ -92,6 +92,15 @@ public class SearchEngine {
 
         int add(String filename, DocumentFormat format, byte[] bytes, String text, int remainingPositions)
                 throws IOException {
+            return add(filename, text, remainingPositions, document -> new IndexedContent(document, format, bytes, text));
+        }
+
+        int add(IndexedContent original, int remainingPositions) throws IOException {
+            return add(original.document().getFilename(), original.extractedText(), remainingPositions, original::withDocument);
+        }
+
+        private int add(String filename, String text, int remainingPositions,
+                        java.util.function.Function<Document, IndexedContent> content) throws IOException {
             ensureOpen();
             List<String> tokens = processor.tokenize(text);
             if (tokens.size() > remainingPositions) {
@@ -100,7 +109,7 @@ public class SearchEngine {
             Document document = new Document(documents.size() + 1, filename);
             documents.add(document);
             index.addDocumentWithPositions(document, tokens);
-            contents.put(filename, new IndexedContent(document, format, bytes, text));
+            contents.put(filename, content.apply(document));
             return tokens.size();
         }
 

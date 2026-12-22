@@ -872,7 +872,8 @@ With the same `IIT_SEARCH_ADMIN_TOKEN` setup, launch
 `127.0.0.1:8080` and uses the independent, ignored `data/managed-mixed/`
 collection. Open the search page at `http://127.0.0.1:8080/` and follow
 **Document Manager**. Unlock with the same token. The picker accepts TXT, PDF
-and DOCX, with an inclusive 1 MiB limit per original. The Document Manager accepts
+and DOCX, with inclusive per-original limits of 1 MiB for TXT and PDF and 5 MiB
+for DOCX. Restricted DOC remains at 1 MiB. The Document Manager accepts
 up to 25 files in one selection and processes them individually. Word review
 pauses the queue for confirmation or an explicit skip. See the
 [queue acceptance guide](docs/PHASE_7D_6_UPLOAD_QUEUE.md). Phase 7D.5 and 7D.6 are closed for local acceptance, including the student-reported final browser retest. Institutional deployment remains pending. Each upload sends the original file. Replace asks for confirmation and requires the same format, while the
@@ -1363,7 +1364,7 @@ analysis and final viva preparation.
   Institutional deployment and nonpublic content require approved identity,
   network and permission controls. TLS, user accounts and per-document
   authorization remain outside Phase 8A.
-- Managed HTTP accepts one original per write with an inclusive 1 MiB limit.
+- Managed HTTP accepts one original per write. The DOCX byte limit is 5 MiB. TXT, PDF and restricted DOC retain 1 MiB limits. Phase 7F is closed for local acceptance following student-operated browser checks. Institutional deployment remains pending. See the [Phase 7F capacity record](docs/PHASE_7F_CAPACITY_RELIABILITY.md).
   TXT rejects NUL. PDF and DOCX extraction is confined to the existing supported
   profiles in mixed mode. Extracted text can differ from page layout and reading
   order. OCR is unavailable. Parsing lacks comprehensive hostile-input isolation.

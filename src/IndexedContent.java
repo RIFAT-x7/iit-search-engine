@@ -1,3 +1,5 @@
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Objects;
 
@@ -20,10 +22,30 @@ final class IndexedContent {
         this.originalBytes = Objects.requireNonNull(originalBytes, "originalBytes").clone();
     }
 
+    private IndexedContent(Document document, IndexedContent original) {
+        this.document = document;
+        this.format = original.format;
+        this.extractedText = original.extractedText;
+        this.originalBytes = original.originalBytes;
+    }
+
+    IndexedContent withDocument(Document next) {
+        return new IndexedContent(next, this);
+    }
+
+    boolean matchesOriginal(InputStream input, byte[] buffer) throws IOException {
+        for (int offset = 0; offset < originalBytes.length;) {
+            int count = Math.min(buffer.length, originalBytes.length - offset);
+            if (input.readNBytes(buffer, 0, count) != count
+                    || !Arrays.equals(originalBytes, offset, offset + count, buffer, 0, count)) { return false; }
+            offset += count;
+        }
+        return input.read() == -1;
+    }
+
     Document document() { return document; }
     DocumentFormat format() { return format; }
     int originalSize() { return originalBytes.length; }
     byte[] copyOriginalBytes() { return originalBytes.clone(); }
-    boolean hasOriginalBytes(byte[] bytes) { return Arrays.equals(originalBytes, bytes); }
     String extractedText() { return extractedText; }
 }

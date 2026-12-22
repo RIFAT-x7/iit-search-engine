@@ -56,11 +56,11 @@ final class BijoyCapacityBaseline {
             }
             for (int delta : List.of(0, 1)) {
                 int units = 200_000 + delta;
-                int bytes = 1_048_576 + delta;
+                int bytes = DocxTextExtractor.MAX_INPUT + delta;
                 int expanded = 2_097_152 + delta;
                 corpus.add(new Workload("text-" + units, DocxTextExtractorTests.documentWithText(longText(units)),
                         0, delta == 0 ? 200 : 413, delta == 0 ? "-" : "DOCX_TEXT_LIMIT"));
-                var upload = DocxTextExtractorTests.capacityPaddedFixture(bytes, true);
+                var upload = DocxTextExtractorTests.largeStoredFixture(bytes, "Synthetic notice");
                 require(upload.length == bytes, "Unexpected upload fixture size");
                 corpus.add(new Workload("upload-" + bytes, upload, 0, delta == 0 ? 200 : 413,
                         delta == 0 ? "-" : "Content-Length / DOCX_INPUT_LIMIT"));
@@ -70,7 +70,7 @@ final class BijoyCapacityBaseline {
             }
             corpus.add(new Workload("compressible-text", DocxTextExtractorTests.documentWithText(
                     "Ab ".repeat(49_999) + "z".repeat(50_001) + "\ud83d\ude00"),
-                    0, 503, "DOCX_PARSER_FAILURE"));
+                    0, 200, "-"));
         }
         for (Workload work : corpus) {
             if (!work.doc) { Files.write(Path.of("fixtures", work.name + ".docx"), work.input); }

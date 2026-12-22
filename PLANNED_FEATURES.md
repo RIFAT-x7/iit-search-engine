@@ -20,9 +20,15 @@ persistence. See the [final runbook](docs/PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md).
 
 Phase 7A/7B Unicode search, Phase 7C restricted Bijoy ingestion and Phase 7D local administration are implemented. Phase 7D.5A through 7D.5C delivered local review and capacity improvements. The Phase 7D.5 usability follow-up clarifies review and supported formats and identifies candidate-limit rejections. Phase 7D.6 adds a bounded sequential browser upload queue. The historical Phase 7D.6 local-closure record predates this queue. Phase 7D.5 and 7D.6 are closed for local acceptance after the student passed the queue acceptance and all four final spinner and wording retest checks. Institutional deployment remains pending. See [the ingestion acceptance guide](docs/PHASE_7D_6_UPLOAD_QUEUE.md).
 
-Phase 7E direct legacy query conversion was implemented and tested, then deliberately withdrawn after the student selected Unicode typing for a simpler interface. The accepted implementation remains on local archive branch `archive/phase-7e-query-accepted` at `71b78a45886f73e72d2406ac336d135cdfa9a6ca`. Unicode Bangla and English queries remain supported. Phase 7F Bengali PDF work, physical LAN acceptance, OCR and institutional deployment remain open.
+Phase 7E direct legacy query conversion was implemented and tested, then deliberately withdrawn after the student selected Unicode typing for a simpler interface. The accepted implementation remains on local archive branch `archive/phase-7e-query-accepted` at `71b78a45886f73e72d2406ac336d135cdfa9a6ca`. Unicode Bangla and English queries remain supported. Bengali PDF extraction fidelity, physical LAN acceptance, OCR and institutional deployment remain open.
+
+Phase 7F raises the DOCX original limit to 5 MiB, reuses checked archive parts during extraction, and lowers copying during index publication. Phase 7F is closed for local acceptance after the student-operated browser checks passed. Institutional deployment remains pending. See the [Phase 7F capacity record](docs/PHASE_7F_CAPACITY_RELIABILITY.md).
 
 Preserve local-only administration, read-only LAN, restricted DOC admission and earlier deferred security and acceptance requirements. Mapping provenance and distribution clearance remain unresolved.
+## Final UI/UX polishing after core development
+
+A dedicated final polishing milestone remains planned after core development. The student reported that the upload-limit paragraph is excessively verbose and should eventually be presented more compactly. Review this with the rest of the interface during that milestone.
+
 ## Remaining post-midterm milestones
 
 Final presentation, timed rehearsal and skill exam preparation remain open.
@@ -396,15 +402,15 @@ deployment or final deliverables; completed code is not evidence of approval.
 
 Complete this milestone before institutional deployment. Bring any item forward if it blocks PDF, OCR, LAN or other development. Phase 7D local engineering closure does not establish institutional deployment readiness.
 
-- Establish evidence-based capacity beyond the current 1 MiB upload limit.
-- Profile converted legacy Bijoy DOC and assess capacity beyond 256 groups.
+- Evaluate larger TXT, PDF and restricted DOC byte limits, DOCX beyond 5 MiB, and representative populated collection throughput.
+- Profile genuine large native legacy DOC workloads, including converted Bijoy content, and assess capacity beyond 256 groups.
 - Evaluate DOCX candidate expansion beyond 512 using measured workloads.
-- Measure worker heap and process memory across representative load and failure cases.
-- Verify candidate-limit HTTP handling with a genuine over-limit binary DOC when an authorized fixture is available.
+- Measure peak worker heap and process memory across representative load and failure cases.
+- Verify candidate-group-limit HTTP handling with a genuine binary DOC with more than 256 eligible groups. The larger binary DOC byte-limit check exercises a different limit.
 - Investigate restricted DOC font inheritance and characterize its effect on Bijoy candidate discovery.
-- Investigate the highly compressible DOCX_PARSER_FAILURE and identify its cause.
+- Monitor DOCX package compatibility after the bounded compressibility fix and profile representative large image-heavy documents.
 - Provide actionable candidate-limit and extraction rejection messages.
-- Measure performance with realistically populated institutional collections and validate lengthy institutional documents with appropriate authorization.
+- Evaluate larger total collection capacity and measure performance with realistically populated institutional collections and validate lengthy institutional documents with appropriate authorization.
 - Verify bounded resources, cleanup and failure recovery under load and interruption.
 - Resolve mapping provenance and distribution clearance before distribution.
 
