@@ -345,9 +345,13 @@ final class AdminDocumentHandler implements HttpHandler {
 
     private static void extractionError(HttpExchange exchange, DocumentExtractionException.Reason reason) throws IOException {
         switch (reason) {
-            case INVALID_PDF, ENCRYPTED_OR_RESTRICTED, NO_MEANINGFUL_TEXT,
+            case INVALID_PDF, ENCRYPTED_OR_RESTRICTED,
                     INVALID_DOCX, UNSUPPORTED_DOCX, DOCX_NO_MEANINGFUL_TEXT ->
                     error(exchange, 400, "Invalid or unsupported document content.");
+            case PDF_LEGACY_FONT -> documentRejection(exchange, 400, "pdf-legacy-font",
+                    "PDF contains legacy SutonnyMJ text. Export the source as a Unicode PDF.");
+            case NO_MEANINGFUL_TEXT -> documentRejection(exchange, 400, "pdf-no-text",
+                    "PDF contains no meaningful machine-readable text. Export a searchable PDF from the source.");
             case TEXT_LIMIT, TOKEN_LIMIT, DOCX_TEXT_LIMIT, DOCX_TOKEN_LIMIT, DOC_TEXT_LIMIT, DOC_TOKEN_LIMIT -> textLimit(exchange);
             case PAGE_LIMIT, DOCX_ARCHIVE_LIMIT, DOCX_XML_LIMIT, DOCX_CANDIDATE_LIMIT ->
                     error(exchange, 413, "Document extraction resource limit exceeded.");

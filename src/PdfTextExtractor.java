@@ -132,6 +132,7 @@ final class PdfTextExtractor {
     private static final class PhysicalPageStripper extends PDFTextStripper {
         private final int pageCount;
         private final CanonicalWriter writer;
+        private final PdfBanglaClusters bangla = new PdfBanglaClusters();
         private int physicalPage = 1;
 
         PhysicalPageStripper(int pageCount, CanonicalWriter writer) {
@@ -151,6 +152,13 @@ final class PdfTextExtractor {
         @Override
         protected void startPage(PDPage page) throws IOException {
             advanceTo(getCurrentPageNo());
+        }
+
+        @Override
+        protected void writePage() throws IOException {
+            // PDFBox has decoded glyphs in stream order and has yet to sort them by position.
+            for (var article : getCharactersByArticle()) { bangla.repair(article); }
+            super.writePage();
         }
 
         @Override

@@ -27,7 +27,7 @@ import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
 
 public class PdfTextExtractorTests {
     @FunctionalInterface
-    private interface Fixture { void build(PDDocument document) throws IOException; }
+    interface Fixture { void build(PDDocument document) throws IOException; }
     @FunctionalInterface
     private interface Check { void run() throws Exception; }
 
@@ -122,7 +122,7 @@ public class PdfTextExtractorTests {
 
     private static byte[] ascii(String text) { return text.getBytes(StandardCharsets.US_ASCII); }
 
-    private static InputStream fontData() throws IOException {
+    static InputStream fontData() throws IOException {
         InputStream font = PDDocument.class.getResourceAsStream("/org/apache/pdfbox/resources/ttf/LiberationSans-Regular.ttf");
         if (font == null) { throw new IOException("Bundled Liberation Sans is missing"); }
         return font;
@@ -132,7 +132,7 @@ public class PdfTextExtractorTests {
         try (InputStream font = fontData()) { return PDType0Font.load(doc, font); }
     }
 
-    private static byte[] fixture(Fixture fixture) throws IOException {
+    static byte[] fixture(Fixture fixture) throws IOException {
         try (PDDocument doc = new PDDocument(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
             fixture.build(doc);
             doc.save(bytes);
@@ -157,7 +157,7 @@ public class PdfTextExtractorTests {
         }
     }
 
-    private static void writeAt(PDPageContentStream content, PDFont font, int size, int x, int y, String text) throws IOException {
+    static void writeAt(PDPageContentStream content, PDFont font, int size, int x, int y, String text) throws IOException {
         content.beginText();
         content.setFont(font, size);
         content.newLineAtOffset(x, y);
@@ -301,7 +301,7 @@ public class PdfTextExtractorTests {
         equal("Native text", extract(imagePdf(true)));
     }
 
-    private static byte[] imagePdf(boolean withText) throws IOException {
+    static byte[] imagePdf(boolean withText) throws IOException {
         return fixture(doc -> {
             PDPage page = new PDPage();
             doc.addPage(page);

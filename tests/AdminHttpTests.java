@@ -491,6 +491,25 @@ public class AdminHttpTests {
                             && header(response, "Content-Disposition").isEmpty(), "Binary view response");
                 }
             });
+            run("Repaired PDF is searchable and rejected PDF replacement preserves canonical text and original", () -> {
+                byte[] repaired = PdfFidelityTests.mixedPdf();
+                status(upload("POST", "clusters.pdf", repaired, PDF), 201);
+                check(names(search(PdfFidelityTests.PHRASE, "phrase")).contains("clusters.pdf"), "Repaired phrase");
+                check(names(search("সোনার AND Harbor", "boolean")).contains("clusters.pdf"), "Mixed words");
+                assertCanonical("clusters.pdf", utf8(PdfFidelityTests.MIXED));
+                assertDownload("clusters.pdf", repaired, PDF, "clusters.pdf");
+                var legacy = upload("PUT", "clusters.pdf", PdfFidelityTests.mapped("ABC", false, true), PDF);
+                status(legacy, 400);
+                check(legacy.headers().firstValue("X-Document-Rejection").orElse("").equals("pdf-legacy-font")
+                        && text(legacy).contains("Unicode PDF"), "Legacy rejection and guidance");
+                var scan = upload("PUT", "clusters.pdf", PdfTextExtractorTests.imagePdf(false), PDF);
+                status(scan, 400);
+                check(scan.headers().firstValue("X-Document-Rejection").orElse("").equals("pdf-no-text"), "Image-only response");
+                assertCanonical("clusters.pdf", utf8(PdfFidelityTests.MIXED));
+                assertDownload("clusters.pdf", repaired, PDF, "clusters.pdf");
+                status(request("DELETE", ROUTE + "?name=clusters.pdf", null, true, null), 200);
+                check(!names(search(PdfFidelityTests.PHRASE, "phrase")).contains("clusters.pdf"), "Deleted repaired PDF");
+            });
             run("Bilingual mixed formats support Unicode HTTP retrieval and exact originals", () -> {
                 String content = "\u09ac\u09be\u0982\u09b2\u09be harbor \u09a1\u09bc";
                 byte[] unicodeTxt = utf8(content);

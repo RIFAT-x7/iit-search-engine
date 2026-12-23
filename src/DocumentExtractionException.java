@@ -9,6 +9,7 @@ final class DocumentExtractionException extends IOException {
         TEXT_LIMIT("PDF exceeds the extracted text limit."),
         TOKEN_LIMIT("PDF exceeds the token position limit."),
         NO_MEANINGFUL_TEXT("PDF contains no meaningful machine-readable text."),
+        PDF_LEGACY_FONT("PDF contains legacy SutonnyMJ text. Export the source as a Unicode PDF."),
         PARSER_FAILURE("PDF text extraction or resource cleanup failed."),
         INVALID_DOCX("Invalid DOCX package."),
         UNSUPPORTED_DOCX("Unsupported or encrypted DOCX content."),

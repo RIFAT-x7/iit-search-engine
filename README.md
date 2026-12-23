@@ -1402,6 +1402,9 @@ remains the master inventory and historical commitment record. Phase 7G is close
   unverified. Phase 9A adds bounded fuzzy, prefix and substring matching and
   has completed student-reported browser acceptance and local closure. Metadata/date filters remain planned.
   Semantic retrieval remains an optional proposal.
+- Phase 9B repairs selected mapped Bangla clusters in PDFs and reports detected
+  legacy SutonnyMJ runs as unsupported. The corpus results, PDF limits and
+  student-reported acceptance and managed recovery procedure are in the [Phase 9B record](docs/PHASE_9B_BANGLA_PDF_FIDELITY.md).
 - Boolean grammar supports explicit AND/OR and single searchable operands only.
   No parser parentheses, NOT, multiword/phrase operands, wildcards or nested
   expression tree. UI OR groups are expanded strings, not parser parentheses.
@@ -1439,3 +1442,5 @@ remains the master inventory and historical commitment record. Phase 7G is close
   Comprehensive accessibility, browser/device coverage, retrieval quality,
   scalability and production security remain unverified. The application is a
   local and opt-in trusted-LAN academic prototype.
+
+Phase 9B is locally closed after student-reported acceptance. Phase 9C will address bounded English/Bangla OCR and image/scanned-PDF ingestion. Dedicated legacy Bijoy PDF recovery is planned after SPL-1.

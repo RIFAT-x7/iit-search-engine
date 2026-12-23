@@ -810,6 +810,20 @@ async function main() {
         assert.match(page.get("upload-queue").textContent, /DOCX file no larger than 5 MiB/);
         assert.match(page.get("queue-summary").textContent, /1 uploaded, 2 failed/);
     });
+    await test("PDF rejection guidance uses the safe server reason and keeps the upload queue usable", async () => {
+        const page = client("managed-mixed"); await page.unlock();
+        page.choose("upload-file", [file("legacy.pdf"), file("scan.pdf"), file("english.pdf")]);
+        const pending = page.submit("upload-form");
+        page.respond(1, { error: "private details" }, 400, undefined, { "X-Document-Rejection": "pdf-legacy-font" });
+        await tick();
+        page.respond(2, { error: "private details" }, 400, undefined, { "X-Document-Rejection": "pdf-no-text" });
+        await tick();
+        await acceptUpload(page, 3, "english.pdf", ["english.pdf"]);
+        await pending;
+        assert.match(page.get("upload-queue").textContent, /Export the source as a Unicode PDF/);
+        assert.match(page.get("upload-queue").textContent, /Export a searchable PDF from the source/);
+        assert.doesNotMatch(page.get("upload-queue").textContent, /private details/);
+    });
     await test("Safe rejection indicators identify upload size, extraction size, parser failure and worker timeout", async () => {
         for (const [status, reason, message] of [[413, "upload-size", /upload size/],
             [413, "extracted-text", /extracted text is too large/],

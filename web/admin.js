@@ -173,6 +173,12 @@
     }
     function resourceMessage(error) {
         if (!(error instanceof HttpFailure)) { return ""; }
+        if (error.code === 400 && error.reason === "pdf-legacy-font") {
+            return "The PDF contains legacy SutonnyMJ text. Export the source as a Unicode PDF.";
+        }
+        if (error.code === 400 && error.reason === "pdf-no-text") {
+            return "The PDF has no meaningful machine-readable text. Export a searchable PDF from the source.";
+        }
         if (error.code === 413) {
             if (error.reason === "upload-size") { return "The file exceeds the upload size limit for its format."; }
             if (error.reason === "extracted-text") { return "The extracted text is too large. Split the document and try again."; }

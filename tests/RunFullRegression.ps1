@@ -89,7 +89,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'JavaScript/Java tokenizer parity failed' }
     foreach ($suite in 'BaselineTests', 'PositionalIndexTests', 'UnicodeRetrievalTests', 'PhraseSearchTests', 'BooleanSearchTests',
             'TopKSearchTests', 'ClassicalRetrievalTests', 'ShowcaseCorpusTests', 'IndexedDocumentTests', 'RuntimeRebuildTests', 'ManagedDocumentTests', 'MixedManagedDocumentTests',
-            'PdfTextExtractorTests', 'DocxTextExtractorTests') {
+            'PdfTextExtractorTests', 'PdfFidelityTests', 'DocxTextExtractorTests') {
         Write-Host "Java suite $suite"
         & $java "-Djava.io.tmpdir=$temp" -cp $testPath $suite
         if ($LASTEXITCODE -ne 0) { throw "Java suite failed: $suite" }

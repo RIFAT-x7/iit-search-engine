@@ -62,7 +62,8 @@ document-access policies.
 | --- | --- |
 | 7 — Bangla Unicode/Bijoy | Unicode search and restricted explicit document conversion implemented; direct legacy query conversion was tested and withdrawn as described above. |
 | 8 — LAN and practical security | Phase 8A implements a private-interface, read-only LAN listener and keeps administration on the hosting desktop. Historical three-device acceptance is student-reported. Current-build bilingual acceptance is pending. Later practical access controls and institutional deployment require separate approval. |
-| 9A — Classical retrieval | Implemented for student acceptance. |
+| 9A — Classical retrieval | Locally closed after student-reported browser acceptance and automated verification. |
+| 9B — Representative native Bangla PDF fidelity | Targeted cluster repair and evaluation locally closed after student-reported browser acceptance. [Phase 9B record](docs/PHASE_9B_BANGLA_PDF_FIDELITY.md) |
 | 9 — OCR and images | Planned separately under the historical Phase 9 scope. Evaluate image-based text recognition and ingestion, including scanned PDFs, after defining the accepted scope. |
 | 10 — Final acceptance | Overall SPL-1 final acceptance after the remaining milestones and their scoped verification. |
 
@@ -323,7 +324,7 @@ Mixed mode extracts canonical text from supported machine-readable PDF and
 DOCX documents. The result can differ from the original layout and reading
 order. Legacy DOC is a restricted isolated experiment outside normal admission.
 
-OCR for scanned images and broader native Bangla PDF fidelity remain planned.
+Phase 9B repairs selected native Bangla extraction failures. Broader PDF fidelity and bounded OCR for scanned files remain planned.
 Unicode-aware indexing and Bengali retrieval for extracted text were implemented
 after midterm. Institutional use requires separate authorization, privacy controls
 and deployment evaluation.
@@ -420,7 +421,9 @@ usability priorities and deferrals. It does not settle real-document permissions
 deployment or final deliverables; completed code is not evidence of approval.
 
 
-## Provisional Phase 9B: Production Capacity, Reliability and Usability
+<a id="provisional-phase-9b-production-capacity-reliability-and-usability"></a>
+
+## Post-SPL production capacity, reliability and usability
 
 Complete this milestone before institutional deployment. Bring any item forward if it blocks PDF, OCR, LAN or other development. Phase 7D local engineering closure does not establish institutional deployment readiness.
 
@@ -448,3 +451,7 @@ The full restored offline runner `powershell.exe -NoProfile -File tests/RunFullR
 ## Post-SPL Smart Search planning
 
 For the academic final, retain all six explicit modes and independently testable retrieval algorithms. The planned post-SPL primary interface would offer Smart Search, Exact Phrase Search and Advanced Search, with optional additional controls preserving individual retrieval modes. Smart Search would selectively coordinate Basic Keyword, Fuzzy, Prefix and Substring. Evaluate ranking fusion, exact-match priority, multi-term semantics, deduplication, false positives, work budgets, Top-K, highlighting consistency and English/Bangla relevance on representative institutional queries before choosing the coordination policy. Combining all results does not by itself establish better quality. See the [post-SPL roadmap](docs/POST_SPL_PRODUCT_ROADMAP.md).
+
+## Phase 9B scope and Phase 9C
+
+The student defers dedicated Bijoy Classic legacy-font PDF recovery to the post-SPL product track. Existing Bijoy DOC/DOCX conversion and native Unicode Bangla/English PDF support remain in academic scope. Phase 9C covers bounded English/Bangla OCR and image/scanned-PDF ingestion. General OCR may incidentally recognize a visually rendered legacy PDF. Dedicated legacy PDF compatibility is not an academic acceptance requirement. Organization, controlled access, UI/UX, LAN and final verification remain outstanding.
