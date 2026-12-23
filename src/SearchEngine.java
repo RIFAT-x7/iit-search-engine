@@ -99,17 +99,32 @@ public class SearchEngine {
 
         int add(String filename, DocumentFormat format, byte[] bytes, String text, int remainingPositions)
                 throws IOException {
+            return add(filename, format, bytes, ExtractedDocument.nativeText(text), remainingPositions);
+        }
+
+        int add(String filename, DocumentFormat format, byte[] bytes, ExtractedDocument extraction, int remainingPositions)
+                throws IOException {
             ensureOpen();
-            List<String> tokens = processor.tokenize(text);
+            List<String> tokens = tokenizeExtraction(extraction.text(), extraction.source());
             return add(filename, tokens, remainingPositions,
-                    document -> new IndexedContent(document, format, bytes, text, retainTokens ? tokens : null));
+                    document -> new IndexedContent(document, format, bytes, extraction, retainTokens ? tokens : null));
         }
 
         int add(IndexedContent original, int remainingPositions) throws IOException {
             ensureOpen();
             List<String> tokens = original.normalizedTokens();
-            if (tokens == null) { tokens = processor.tokenize(original.extractedText()); }
+            if (tokens == null) { tokens = tokenizeExtraction(original.extractedText(), original.source()); }
             return add(original.document().getFilename(), tokens, remainingPositions, original::withDocument);
+        }
+
+        private List<String> tokenizeExtraction(String text, ExtractedDocument.Source source) {
+            if (source == ExtractedDocument.Source.NATIVE || text.indexOf('\f') < 0) { return processor.tokenize(text); }
+            List<String> tokens = new ArrayList<>();
+            for (String page : text.split("\\f", -1)) {
+                if (!tokens.isEmpty()) { tokens.add(""); }
+                tokens.addAll(processor.tokenize(page));
+            }
+            return tokens;
         }
 
         private int add(String filename, List<String> tokens, int remainingPositions,

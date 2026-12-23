@@ -43,7 +43,8 @@ async function loadPreview(container, filename, query, mode, requestId, signal, 
         if (requestId !== latestRequestId || signal.aborted) { return; }
         const matches = HighlightPresentation.usesMatchedTerms(mode)
             ? HighlightPresentation.matchedTermRanges(text, matchedTerms)
-            : HighlightPresentation.ranges(text, query, mode);
+            : HighlightPresentation.ranges(text, query, mode, DocumentUi.extractionSource(response) === "mixed"
+                || DocumentUi.extractionSource(response) === "ocr");
         const excerpt = HighlightPresentation.snippet(text, matches);
         if (!excerpt) {
             container.textContent = text.length ? "Preview unavailable." : "Empty document.";

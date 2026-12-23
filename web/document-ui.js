@@ -6,7 +6,9 @@ const DocumentUi = (() => {
         ["pdf", Object.freeze({ label: "PDF", mime: "application/pdf", accept: ".pdf,application/pdf" })],
         ["docx", Object.freeze({ label: "DOCX", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" })],
-        ["doc", Object.freeze({ label: "DOC", mime: "application/msword", accept: ".doc,application/msword" })]
+        ["doc", Object.freeze({ label: "DOC", mime: "application/msword", accept: ".doc,application/msword" })],
+        ["png", Object.freeze({ label: "PNG", mime: "image/png", accept: ".png,image/png", image: true })],
+        ["jpg", Object.freeze({ label: "JPEG", mime: "image/jpeg", accept: ".jpg,.jpeg,image/jpeg", image: true })]
     ]);
     const labels = new Map([
         ["default", "Fictional text collection"],
@@ -21,17 +23,22 @@ const DocumentUi = (() => {
 
     function format(name) {
         const dot = name.lastIndexOf(".");
-        return dot > 0 ? formats.get(name.slice(dot + 1).toLowerCase()) : undefined;
+        const extension = name.slice(dot + 1).toLowerCase();
+        return dot > 0 ? formats.get(extension === "jpeg" ? "jpg" : extension) : undefined;
     }
 
     function mode(value) {
+        const ocr = ["managed-mixed-ocr", "managed-bijoy-doc-ocr", "lan-admin-ocr"].includes(value);
+        if (ocr) { value = value.slice(0, -4); }
         const doc = value === "managed-bijoy-doc";
         const mixed = doc || value === "managed-mixed" || value === "lan-admin";
         const managed = mixed || value === "managed";
-        return { managed, mixed, doc, label: labels.get(value) ?? "Document collection",
-            accept: managed ? (mixed ? [...formats.values()].filter(entry => doc || entry.label !== "DOC")
+        return { managed, mixed, doc, ocr, label: (labels.get(value) ?? "Document collection") + (ocr ? " with offline OCR" : ""),
+            accept: managed ? (mixed ? [...formats.values()].filter(entry => (doc || entry.label !== "DOC") && (ocr || !entry.image))
                 .map(entry => entry.accept).join(",") : formats.get("txt").accept) : "" };
     }
+
+    function extractionSource(response) { return response.headers.get("X-Extraction-Source"); }
 
     async function canonicalText(response) {
         const type = response.headers.get("Content-Type")?.trim();
@@ -42,5 +49,5 @@ const DocumentUi = (() => {
         return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await response.arrayBuffer());
     }
 
-    return Object.freeze({ format, mode, canonicalText });
+    return Object.freeze({ format, mode, canonicalText, extractionSource });
 })();

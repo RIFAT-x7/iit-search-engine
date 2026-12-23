@@ -31,6 +31,10 @@ public class InvertedIndex {
         // Repeated additions append to the same document, preserving legacy TF counts.
         int position = documentLengths.getOrDefault(documentId, 0);
         for (String term : tokens) {
+            if (filterStopWords && term.isEmpty()) {
+                position++;
+                continue;
+            }
             positionalPostings.computeIfAbsent(term, key -> new HashMap<>())
                     .computeIfAbsent(documentId, key -> new ArrayList<>()).add(position++);
             if (filterStopWords && TextProcessor.isStopWord(term)) {

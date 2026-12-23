@@ -1,6 +1,7 @@
 import java.io.IOException;
 import java.io.Writer;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Objects;
 import org.apache.pdfbox.contentstream.operator.Operator;
 import org.apache.pdfbox.cos.COSArray;
@@ -23,6 +24,14 @@ final class PdfTextExtractor {
     private PdfTextExtractor() { }
 
     static String extract(byte[] originalBytes) throws DocumentExtractionException {
+        return extract(originalBytes, null, false).text();
+    }
+
+    static ExtractedDocument extractManaged(byte[] originalBytes, PdfOcr ocr) throws DocumentExtractionException {
+        return extract(originalBytes, ocr, true);
+    }
+
+    private static ExtractedDocument extract(byte[] originalBytes, PdfOcr ocr, boolean classify) throws DocumentExtractionException {
         if (originalBytes == null) { throw failure(DocumentExtractionException.Reason.INVALID_PDF); }
         if (originalBytes.length > MAX_INPUT_BYTES) { throw failure(DocumentExtractionException.Reason.INPUT_LIMIT); }
         byte[] bytes = originalBytes.clone();
@@ -36,15 +45,21 @@ final class PdfTextExtractor {
                 throw failure(DocumentExtractionException.Reason.ENCRYPTED_OR_RESTRICTED);
             }
             int pageCount = countPages(document);
-            new PhysicalPageStripper(pageCount, writer).writeText(document, writer);
+            var stripper = new PhysicalPageStripper(pageCount, writer, classify);
+            stripper.writeText(document, writer);
             String text = writer.finish();
+            if (classify) {
+                ExtractedDocument result = stripper.complete(document, text, ocr);
+                text = result.text();
+                if (result.source() != ExtractedDocument.Source.NATIVE) { return result; }
+            }
             if (text.codePoints().noneMatch(PdfTextExtractor::isMeaningful)) {
                 throw failure(DocumentExtractionException.Reason.NO_MEANINGFUL_TEXT);
             }
             if (new TextProcessor().tokenize(text).size() > MAX_TOKEN_POSITIONS) {
                 throw failure(DocumentExtractionException.Reason.TOKEN_LIMIT);
             }
-            return text;
+            return ExtractedDocument.nativeText(text);
         } catch (DocumentExtractionException error) {
             // A close failure can attach a library exception with an unsanitized message.
             throw failure(error.reason());
@@ -133,11 +148,15 @@ final class PdfTextExtractor {
         private final int pageCount;
         private final CanonicalWriter writer;
         private final PdfBanglaClusters bangla = new PdfBanglaClusters();
+        private final int[] ends;
+        private final boolean[] images;
         private int physicalPage = 1;
 
-        PhysicalPageStripper(int pageCount, CanonicalWriter writer) {
+        PhysicalPageStripper(int pageCount, CanonicalWriter writer, boolean classify) {
             this.pageCount = pageCount;
             this.writer = writer;
+            ends = classify ? new int[pageCount] : null;
+            images = classify ? new boolean[pageCount] : null;
             setSortByPosition(true);
             setShouldSeparateByBeads(false);
             setSuppressDuplicateOverlappingText(true);
@@ -164,6 +183,7 @@ final class PdfTextExtractor {
         @Override
         protected void endPage(PDPage page) throws IOException {
             writer.endPage();
+            if (ends != null) { ends[physicalPage - 1] = writer.text.length(); }
         }
 
         @Override
@@ -174,9 +194,49 @@ final class PdfTextExtractor {
         private void advanceTo(int page) throws IOException {
             // PDFBox skips contentless pages but still increments the physical page number.
             while (physicalPage < page) {
+                if (ends != null) { ends[physicalPage - 1] = writer.text.length(); }
                 writer.write("\n\n");
                 physicalPage++;
             }
+        }
+
+        @Override
+        protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
+            if (images != null && !images[physicalPage - 1]) {
+                if ("BI".equals(operator.getName())) {
+                    images[physicalPage - 1] = true;
+                } else if ("Do".equals(operator.getName()) && !operands.isEmpty()
+                        && operands.getFirst() instanceof COSName id && getResources() != null) {
+                    images[physicalPage - 1] = getResources().isImageXObject(id);
+                }
+            }
+            super.processOperator(operator, operands);
+        }
+
+        ExtractedDocument complete(PDDocument document, String text, PdfOcr ocr) throws IOException {
+            var pages = new ArrayList<String>(pageCount);
+            var scans = new ArrayList<Integer>();
+            boolean nativeText = false;
+            int start = 0;
+            for (int i = 0; i < pageCount; i++) {
+                int end = i == pageCount - 1 ? text.length() : ends[i];
+                String page = text.substring(start, end);
+                pages.add(page);
+                // Digits and a lone letter do not prevent OCR on an image page.
+                boolean nativeWords = page.codePoints().filter(Character::isLetter).limit(2).count() == 2;
+                if (!nativeWords && images[i]) { scans.add(i); }
+                else if (page.codePoints().anyMatch(PdfTextExtractor::isMeaningful)) { nativeText = true; }
+                start = end + 2;
+            }
+            if (scans.isEmpty()) { return ExtractedDocument.nativeText(text); }
+            if (ocr == null) {
+                throw failure(DocumentExtractionException.Reason.OCR_UNAVAILABLE);
+            }
+            ocr.recognize(document, pages, scans);
+            // Form feed separates pages in text containing OCR. The index and
+            // browser both treat it as a hard phrase boundary.
+            String result = String.join("\n\f\n", pages);
+            return OcrWorker.checked(result, nativeText ? ExtractedDocument.Source.MIXED : ExtractedDocument.Source.OCR);
         }
 
         @Override

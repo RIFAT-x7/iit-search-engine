@@ -11,7 +11,9 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const file = (name = "notice.txt", size = 40) => ({ name, size });
 
 function client(mode = "managed") {
-    const document = { activeElement: null, body: { dataset: { collectionMode: mode, uploadLimits: mode === "managed" ? "1048576,1048576,1048576,1048576" : "1048576,1048576,5242880,1048576" } } };
+    const limits = mode === "managed" ? "1048576,1048576,1048576,1048576" : "1048576,1048576,5242880,1048576";
+    const document = { activeElement: null, body: { dataset: { collectionMode: mode,
+        uploadLimits: limits + (mode?.endsWith("-ocr") ? ",1048576,1048576" : "") } } };
     function element(tag = "div") {
         return {
             tagName: tag, children: [], listeners: {}, attributes: {}, dataset: {}, hidden: false, disabled: false,
@@ -809,6 +811,19 @@ async function main() {
         assert.match(page.get("upload-queue").textContent, /PDF file no larger than 1 MiB/);
         assert.match(page.get("upload-queue").textContent, /DOCX file no larger than 5 MiB/);
         assert.match(page.get("queue-summary").textContent, /1 uploaded, 2 failed/);
+    });
+    await test("OCR administration admits images and shows authoritative timeout guidance", async () => {
+        const page = client("managed-mixed-ocr");
+        await page.unlock();
+        assert.match(page.get("upload-file").accept, /\.png/);
+        assert.match(page.get("upload-file").accept, /\.jpeg/);
+        page.choose("upload-file", file("poster.jpg"));
+        const pending = page.submit("upload-form");
+        assert.equal(page.requests[1].options.headers["Content-Type"], "image/jpeg");
+        page.respond(1, { error: "private details" }, 503, undefined, { "X-Document-Rejection": "ocr-timeout" });
+        await pending;
+        assert.match(page.get("admin-status").textContent, /OCR timed out/);
+        assert.doesNotMatch(page.get("admin-status").textContent, /uncertain|private details/);
     });
     await test("PDF rejection guidance uses the safe server reason and keeps the upload queue usable", async () => {
         const page = client("managed-mixed"); await page.unlock();

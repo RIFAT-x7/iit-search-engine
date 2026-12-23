@@ -10,12 +10,18 @@ final class IndexedContent {
     private final byte[] originalBytes;
     private final String extractedText;
     private final List<String> normalizedTokens;
+    private final ExtractedDocument.Source source;
 
     IndexedContent(Document document, DocumentFormat format, byte[] originalBytes, String extractedText) {
         this(document, format, originalBytes, extractedText, null);
     }
 
     IndexedContent(Document document, DocumentFormat format, byte[] originalBytes, String extractedText,
+                   List<String> normalizedTokens) {
+        this(document, format, originalBytes, ExtractedDocument.nativeText(extractedText), normalizedTokens);
+    }
+
+    IndexedContent(Document document, DocumentFormat format, byte[] originalBytes, ExtractedDocument extraction,
                    List<String> normalizedTokens) {
         Objects.requireNonNull(document, "document");
         if (document.getId() <= 0) {
@@ -25,7 +31,8 @@ final class IndexedContent {
         // The builder shares its lightweight metadata with the ordered document list.
         this.document = document;
         this.format = Objects.requireNonNull(format, "format");
-        this.extractedText = Objects.requireNonNull(extractedText, "extractedText");
+        this.extractedText = Objects.requireNonNull(extraction.text(), "extractedText");
+        this.source = extraction.source();
         this.originalBytes = Objects.requireNonNull(originalBytes, "originalBytes").clone();
         this.normalizedTokens = normalizedTokens == null ? null : List.copyOf(normalizedTokens);
     }
@@ -36,6 +43,7 @@ final class IndexedContent {
         this.extractedText = original.extractedText;
         this.originalBytes = original.originalBytes;
         this.normalizedTokens = original.normalizedTokens;
+        this.source = original.source;
     }
 
     IndexedContent withDocument(Document next) {
@@ -58,4 +66,5 @@ final class IndexedContent {
     byte[] copyOriginalBytes() { return originalBytes.clone(); }
     List<String> normalizedTokens() { return normalizedTokens; }
     String extractedText() { return extractedText; }
+    ExtractedDocument.Source source() { return source; }
 }

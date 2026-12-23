@@ -41,10 +41,13 @@ async function loadDocument() {
             return;
         }
         const text = await DocumentUi.canonicalText(response);
+        const source = DocumentUi.extractionSource(response);
+        const recognized = source === "mixed" || source === "ocr";
         if (format) {
             const originalText = format.label === "TXT";
             document.getElementById("document-format").textContent = format.label
-                + (originalText ? " · Indexed text" : " · Extracted text");
+                + (source === "mixed" ? " · Native and OCR text" : recognized ? " · OCR text"
+                    : originalText ? " · Indexed text" : " · Extracted text");
             if (originalText) {
                 raw.setAttribute("href", "/document/view?" + identifier.toString());
                 raw.hidden = false;
@@ -57,10 +60,11 @@ async function loadDocument() {
         const mode = parameters.getAll("mode").length === 1 ? parameters.get("mode") : "";
         const matches = HighlightPresentation.usesMatchedTerms(mode)
             ? HighlightPresentation.matchedTermRanges(text, await loadMatchedTerms(name, query, mode))
-            : HighlightPresentation.ranges(text, query, mode);
+            : HighlightPresentation.ranges(text, query, mode, recognized);
         HighlightPresentation.render(content, text, matches);
         showStatus(text.length === 0 ? "Empty document."
-            : matches.length ? "Matching tokens highlighted." : "No verified highlights; showing indexed text.",
+            : (matches.length ? "Matching tokens highlighted." : "No verified highlights; showing indexed text.")
+                + (recognized ? " OCR text may contain recognition errors." : ""),
             text.length === 0 ? "empty" : "ready");
     } catch (error) {
         content.replaceChildren();

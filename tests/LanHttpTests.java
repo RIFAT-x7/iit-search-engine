@@ -68,9 +68,9 @@ final class LanHttpTests {
         byte[] docx = DocxTextExtractorTests.documentWithText(docxText);
         byte[] replacement = PdfTextExtractorTests.pdf("Harbor lantern silverwake");
         byte[] bilingualReplacement = "\u09a8\u09a4\u09c1\u09a8 harbor \u09a1\u09bc".getBytes(StandardCharsets.UTF_8);
-        try (var server = SearchServer.start(launch)) {
+        try (var server = SearchServer.start(launch, OcrTests.OCR_DOUBLE)) {
             check("Separate route modes on both listeners",
-                    text(get(LOCAL, "/")).contains("data-collection-mode=\"lan-admin\"")
+                    text(get(LOCAL, "/")).contains("data-collection-mode=\"lan-admin-ocr\"")
                             && text(get(lan, "/")).contains("data-collection-mode=\"lan-read\""));
             check("LAN serves health and public reader assets", text(get(lan, "/health")).equals("OK")
                     && get(lan, "/reader.html").statusCode() == 200 && get(lan, "/highlight.js").statusCode() == 200);
@@ -100,6 +100,15 @@ final class LanHttpTests {
             check("LAN denies every Bijoy administrative route and method", true);
             check("LAN public resources are GET-only",
                     call(lan, "/search?q=lantern", "POST", txt, "text/plain", null, null).statusCode() == 405);
+            byte[] png = OcrTests.image("png", 30, 30);
+            String ocrQuery = java.net.URLEncoder.encode("বাংলা পাঠাগার", StandardCharsets.UTF_8);
+            check("LAN reads OCR text, provenance and original bytes with administration restricted to loopback",
+                    write("POST", "scan.png", png, DocumentFormat.PNG) == 201
+                            && text(get(lan, "/search?mode=phrase&q=" + ocrQuery)).contains("scan.png")
+                            && get(lan, "/document/text?name=scan.png").headers()
+                                    .firstValue("X-Extraction-Source").orElseThrow().equals("ocr")
+                            && download(lan, "scan.png", png, DocumentFormat.PNG)
+                            && call(lan, ADMIN + "?name=scan.png", "DELETE", null, null, TOKEN, lan).statusCode() == 404);
             check("Local uploads admit all three original formats",
                     write("POST", "notice.txt", txt, DocumentFormat.TXT) == 201
                             && write("POST", "map.pdf", pdf, DocumentFormat.PDF) == 201
@@ -160,7 +169,7 @@ final class LanHttpTests {
         check("Closing the owned server releases both listeners",
                 canBind(InetAddress.getLoopbackAddress(), 8080) && canBind(address, port));
 
-        try (var server = SearchServer.start(launch)) {
+        try (var server = SearchServer.start(launch, OcrTests.OCR_DOUBLE)) {
             check("Restart indexes retained originals and leaves deleted document absent",
                     text(get(lan, "/search?q=silverwake")).contains("map.pdf")
                             && download(lan, "map.pdf", replacement, DocumentFormat.PDF)

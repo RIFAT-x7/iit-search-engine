@@ -30,12 +30,20 @@ public class SearchServer {
             System.err.println("Server startup failed. Check arguments, managed token/storage, web assets and listener ports.");
             System.err.println(USAGE);
             System.err.println(LAN_USAGE);
+            if (failure instanceof DocumentExtractionException extraction
+                    && extraction.reason().name().startsWith("OCR_")) {
+                System.err.println(extraction.getMessage());
+            }
             System.exit(1);
         }
     }
 
     // Package access also permits owned integration tests to close the actual server.
     static RunningServer start(String[] args) throws IOException {
+        return start(args, null);
+    }
+
+    static RunningServer start(String[] args, DocumentOcr testExtraction) throws IOException {
         LanAccess lan = null;
         boolean bijoyDoc = args.length == 1 && "--managed-bijoy-doc".equals(args[0]);
         String collection;
@@ -68,12 +76,18 @@ public class SearchServer {
         System.setProperty("sun.net.httpserver.maxRspTime", "30");
         DocumentStore store = null;
         LegacyDocAdapter worker = null;
+        OcrService ocr = null;
         AdminDocumentHandler admin = null;
         Listener local = null;
         Listener reader = null;
         try {
             // Run from the repository root so data and the fixed web files resolve correctly.
             SearchEngine engine;
+            if (mixed && testExtraction == null) {
+                ocr = OcrService.configured(System.getenv());
+                if (ocr != null) { ocr.probe(); }
+            }
+            DocumentOcr extraction = testExtraction == null ? ocr : testExtraction;
             if (managed) {
                 if (bijoyDoc) {
                     worker = new LegacyDocAdapter(Path.of(System.getenv("IIT_DOC_WORKER_INSTALL")),
@@ -81,9 +95,10 @@ public class SearchServer {
                             Path.of(System.getenv("IIT_DOC_WORKER_JAVA")),
                             Long.parseLong(System.getenv("IIT_DOC_WORKER_JAVA_SIZE")),
                             System.getenv("IIT_DOC_WORKER_JAVA_SHA256"), System.getenv("IIT_DOC_WORKER_MANIFEST_SHA256"));
-                    store = DocumentStore.openRestrictedDoc(Path.of(collection), worker);
+                    store = DocumentStore.openWithOcr(Path.of(collection), worker, extraction);
                 } else {
-                    store = mixed ? DocumentStore.openMixed(Path.of(collection)) : new DocumentStore(Path.of(collection));
+                    store = mixed ? DocumentStore.openWithOcr(Path.of(collection), null, extraction)
+                            : new DocumentStore(Path.of(collection));
                 }
                 engine = store.getSearchEngine();
             } else {
@@ -101,6 +116,7 @@ public class SearchServer {
                 case "data/showcase" -> "showcase";
                 default -> "default";
             };
+            if (extraction != null && mixed) { collectionMode += "-ocr"; }
             Map<String, BrowserAsset> assets = loadBrowserAssets(store, collectionMode);
             Map<String, BrowserAsset> readerAssets = lan == null ? null : loadBrowserAssets(null, "lan-read");
             local = Listener.open(LOCAL);
@@ -119,13 +135,14 @@ public class SearchServer {
                 local.server().createContext("/admin/", admin);
             }
 
-            RunningServer running = new RunningServer(local, reader, store, worker, admin);
+            RunningServer running = new RunningServer(local, reader, store, worker, admin, ocr);
             if (lan == null) { local.server().start(); }
             running.installShutdownHook();
             System.out.println("Listening on http://127.0.0.1:8080");
             if (lan != null) { System.out.println("LAN read-only listener on " + lan.origin()); }
             return running;
         } catch (IOException | RuntimeException | Error failure) {
+            if (ocr != null) { ocr.close(); }
             if (reader != null) { reader.abort(); }
             if (local != null) { local.abort(); }
             boolean adminClosed = true;
@@ -219,6 +236,9 @@ public class SearchServer {
                     DocumentFormat.DOCX, DocumentFormat.DOC)
                     .map(format -> Integer.toString(store.maxDocumentBytes(format)))
                     .collect(java.util.stream.Collectors.joining(","));
+            if (mode.endsWith("-ocr")) {
+                limits += "," + store.maxDocumentBytes(DocumentFormat.PNG) + "," + store.maxDocumentBytes(DocumentFormat.JPEG);
+            }
             assets.put("/admin.html", new BrowserAsset(
                     admin.content().replace("data-upload-limits=\"\"", "data-upload-limits=\"" + limits + "\""),
                     admin.mediaType()));
@@ -251,6 +271,7 @@ public class SearchServer {
         exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
         if ("/document/text".equals(path)) {
             exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            exchange.getResponseHeaders().set("X-Extraction-Source", content.source().wireName());
             sendBytes(exchange, content.extractedText().getBytes(StandardCharsets.UTF_8),
                     DocumentFormat.TXT.originalMediaType());
         } else if ("/document/download".equals(path)) {
@@ -293,16 +314,18 @@ public class SearchServer {
         private final DocumentStore store;
         private final LegacyDocAdapter worker;
         private final AdminDocumentHandler admin;
+        private final OcrService ocr;
         private final AtomicBoolean closed = new AtomicBoolean();
         private Thread shutdownHook;
 
         private RunningServer(Listener local, Listener reader, DocumentStore store, LegacyDocAdapter worker,
-                              AdminDocumentHandler admin) {
+                              AdminDocumentHandler admin, OcrService ocr) {
             this.local = local;
             this.reader = reader;
             this.store = store;
             this.worker = worker;
             this.admin = admin;
+            this.ocr = ocr;
         }
 
         private void installShutdownHook() {
@@ -314,6 +337,7 @@ public class SearchServer {
 
         public void close() throws IOException {
             if (!closed.compareAndSet(false, true)) { return; }
+            if (ocr != null) { ocr.close(); }
             if (reader != null) { reader.stop(); }
             local.stop();
             try {

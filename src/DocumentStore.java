@@ -63,6 +63,7 @@ public final class DocumentStore implements AutoCloseable {
     private final int maxTxtBytes;
     private final Admission admission;
     private final LegacyDocAdapter legacyDoc;
+    private final DocumentOcr ocr;
     private final AfterMove afterMove;
     private final SearchEngine engine = new SearchEngine(true);
     private final Object rootKey;
@@ -86,6 +87,8 @@ public final class DocumentStore implements AutoCloseable {
                 case "txt" -> DocumentFormat.TXT;
                 case "pdf" -> DocumentFormat.PDF;
                 case "docx" -> DocumentFormat.DOCX;
+                case "png" -> DocumentFormat.PNG;
+                case "jpeg", "jpg" -> DocumentFormat.JPEG;
                 case "doc" -> {
                     if (this != RESTRICTED_DOC) {
                         throw new IllegalArgumentException("Managed DOC admission is disabled.");
@@ -144,6 +147,16 @@ public final class DocumentStore implements AutoCloseable {
 
     private DocumentStore(Path directory, int maxDocumentBytes, Admission admission, AfterMove afterMove,
                           LegacyDocAdapter worker, int maxTxtBytes) throws IOException {
+        this(directory, maxDocumentBytes, admission, afterMove, worker, maxTxtBytes, null);
+    }
+
+    static DocumentStore openWithOcr(Path directory, LegacyDocAdapter doc, DocumentOcr ocr) throws IOException {
+        return new DocumentStore(directory, DEFAULT_MIXED_DOCUMENT_BYTES,
+                doc == null ? Admission.MIXED : Admission.RESTRICTED_DOC, () -> {}, doc, DEFAULT_MAX_DOCUMENT_BYTES, ocr);
+    }
+
+    private DocumentStore(Path directory, int maxDocumentBytes, Admission admission, AfterMove afterMove,
+                          LegacyDocAdapter worker, int maxTxtBytes, DocumentOcr ocr) throws IOException {
         if (directory == null || maxDocumentBytes < 1) {
             throw new IllegalArgumentException("A directory and positive document size limit are required.");
         }
@@ -154,6 +167,7 @@ public final class DocumentStore implements AutoCloseable {
             throw new IllegalArgumentException("Restricted DOC requires an isolated worker.");
         }
         this.legacyDoc = worker;
+        this.ocr = ocr;
         this.afterMove = Objects.requireNonNull(afterMove);
         root = directory.toAbsolutePath().normalize();
         checkDirectories(root.getParent());
@@ -299,7 +313,7 @@ public final class DocumentStore implements AutoCloseable {
     private void change(String filename, DocumentFormat format, byte[] content, Operation operation,
                         ManagedBijoyMetadata.Selection selection)
             throws IOException {
-        String text = content == null ? null : extract(format, content, selection);
+        ExtractedDocument text = content == null ? null : extract(format, content, selection);
         SearchEngine.EngineState published = engine.snapshot();
         verifyVisible(published, publishedSettings);
         IndexedContent old = published.find(filename);
@@ -412,7 +426,7 @@ public final class DocumentStore implements AutoCloseable {
         for (String name : names) {
             DocumentFormat format = admission.format(name);
             byte[] bytes = readStoredOriginal(root.resolve(name), inputLimit(format, preparation.remainingBytes()));
-            String text;
+            ExtractedDocument text;
             try { text = extract(format, bytes, settings.get(name)); }
             catch (IllegalArgumentException invalid) {
                 throw new IOException("Managed collection contains an invalid document.", invalid);
@@ -438,8 +452,8 @@ public final class DocumentStore implements AutoCloseable {
             return admission != Admission.TXT_ONLY ? (int) (MAX_MIXED_BYTES - originalBytes) : Integer.MAX_VALUE;
         }
 
-        void add(String name, DocumentFormat format, byte[] bytes, String text) throws IOException {
-            account(bytes.length, text.length());
+        void add(String name, DocumentFormat format, byte[] bytes, ExtractedDocument text) throws IOException {
+            account(bytes.length, text.text().length());
             int positions = candidate.add(name, format, bytes, text, remainingPositions);
             if (admission != Admission.TXT_ONLY) { remainingPositions -= positions; }
         }
@@ -530,7 +544,7 @@ public final class DocumentStore implements AutoCloseable {
         return new ByteArrayInputStream(bytes);
     }
 
-    private enum LimitKind { DOCUMENT, PDF, DOCX, DOC, COLLECTION }
+    private enum LimitKind { DOCUMENT, PDF, DOCX, DOC, IMAGE, COLLECTION }
 
     private record InputLimit(int bytes, LimitKind kind) {
         void reject(boolean stored) throws IOException {
@@ -538,6 +552,7 @@ public final class DocumentStore implements AutoCloseable {
                 case PDF -> throw new DocumentExtractionException(DocumentExtractionException.Reason.INPUT_LIMIT);
                 case DOCX -> throw new DocumentExtractionException(DocumentExtractionException.Reason.DOCX_INPUT_LIMIT);
                 case DOC -> throw new DocumentExtractionException(DocumentExtractionException.Reason.DOC_INPUT_LIMIT);
+                case IMAGE -> throw OcrWorker.error("OCR_LIMIT");
                 case COLLECTION -> throw collectionByteLimit();
                 case DOCUMENT -> {
                     if (stored) { throw new IOException("Stored document exceeds the byte limit."); }
@@ -557,13 +572,14 @@ public final class DocumentStore implements AutoCloseable {
             case PDF -> PdfTextExtractor.MAX_INPUT_BYTES;
             case DOCX -> DocxTextExtractor.MAX_INPUT;
             case DOC -> Frame.MAX_INPUT;
+            case PNG, JPEG -> OcrWorker.INPUT;
         };
         if (remainingBytes < Math.min(maxDocumentBytes, parserLimit)) {
             return new InputLimit(remainingBytes, LimitKind.COLLECTION);
         }
         if (parserLimit < maxDocumentBytes && format != DocumentFormat.TXT) {
             return new InputLimit(parserLimit, format == DocumentFormat.PDF ? LimitKind.PDF
-                    : format == DocumentFormat.DOC ? LimitKind.DOC : LimitKind.DOCX);
+                    : format.image() ? LimitKind.IMAGE : format == DocumentFormat.DOC ? LimitKind.DOC : LimitKind.DOCX);
         }
         return new InputLimit(Math.min(maxDocumentBytes, parserLimit), LimitKind.DOCUMENT);
     }
@@ -621,18 +637,22 @@ public final class DocumentStore implements AutoCloseable {
         }
     }
 
-    private String extract(DocumentFormat format, byte[] bytes, ManagedBijoyMetadata.Selection selection)
+    private ExtractedDocument extract(DocumentFormat format, byte[] bytes, ManagedBijoyMetadata.Selection selection)
             throws IOException {
         requireSelectionFormat(format, selection);
         return switch (format) {
-            case TXT -> decodeText(bytes);
-            case PDF -> PdfTextExtractor.extract(bytes);
-            case DOCX -> selection instanceof DocxBijoySelection.Selection docx
-                    ? DocxBijoySelection.extract(bytes, docx) : DocxTextExtractor.extract(bytes);
+            case TXT -> ExtractedDocument.nativeText(decodeText(bytes));
+            case PDF -> ocr == null ? PdfTextExtractor.extractManaged(bytes, null) : ocr.extract(format, bytes);
+            case PNG, JPEG -> {
+                if (ocr == null) { throw OcrWorker.error("OCR_UNAVAILABLE"); }
+                yield ocr.extract(format, bytes);
+            }
+            case DOCX -> ExtractedDocument.nativeText(selection instanceof DocxBijoySelection.Selection docx
+                    ? DocxBijoySelection.extract(bytes, docx) : DocxTextExtractor.extract(bytes));
             case DOC -> {
                 if (legacyDoc == null) { throw new IOException("Restricted DOC worker is unavailable."); }
-                yield selection instanceof ManagedBijoyMetadata.DocSelection doc
-                        ? legacyDoc.extractBijoy(bytes, doc.ranges()) : legacyDoc.extract(bytes);
+                yield ExtractedDocument.nativeText(selection instanceof ManagedBijoyMetadata.DocSelection doc
+                        ? legacyDoc.extractBijoy(bytes, doc.ranges()) : legacyDoc.extract(bytes));
             }
         };
     }

@@ -159,3 +159,6 @@ separately recorded real headless Edge run using disposable local tooling. A sou
 walkthrough, a mock, and a real browser interaction provide different evidence.
 
 Return to the [project README](../README.md).
+
+Phase 9C adds a walkthrough of image decoding, PDF rasterization, isolated OCR,
+multilingual text, error rates and the existing search index. [Phase 9C learning notes](../docs/PHASE_9C_OCR_LEARNING.md)

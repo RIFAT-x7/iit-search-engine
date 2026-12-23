@@ -352,6 +352,9 @@ final class AdminDocumentHandler implements HttpHandler {
                     "PDF contains legacy SutonnyMJ text. Export the source as a Unicode PDF.");
             case NO_MEANINGFUL_TEXT -> documentRejection(exchange, 400, "pdf-no-text",
                     "PDF contains no meaningful machine-readable text. Export a searchable PDF from the source.");
+            case OCR_IMAGE, OCR_EMPTY -> ocrRejection(exchange, 400, reason);
+            case OCR_LIMIT -> ocrRejection(exchange, 413, reason);
+            case OCR_UNAVAILABLE, OCR_MODELS, OCR_TIMEOUT, OCR_BUSY, OCR_FAILED -> ocrRejection(exchange, 503, reason);
             case TEXT_LIMIT, TOKEN_LIMIT, DOCX_TEXT_LIMIT, DOCX_TOKEN_LIMIT, DOC_TEXT_LIMIT, DOC_TOKEN_LIMIT -> textLimit(exchange);
             case PAGE_LIMIT, DOCX_ARCHIVE_LIMIT, DOCX_XML_LIMIT, DOCX_CANDIDATE_LIMIT ->
                     error(exchange, 413, "Document extraction resource limit exceeded.");
@@ -362,6 +365,12 @@ final class AdminDocumentHandler implements HttpHandler {
                     documentRejection(exchange, 413, "upload-size", "Document exceeds the byte limit.");
             case DOC_CANDIDATE_LIMIT -> candidateLimit(exchange, BijoyRequest.MAX_GROUPS);
         }
+    }
+
+    private static void ocrRejection(HttpExchange exchange, int code, DocumentExtractionException.Reason reason)
+            throws IOException {
+        documentRejection(exchange, code, reason.name().toLowerCase(java.util.Locale.ROOT).replace('_', '-'),
+                new DocumentExtractionException(reason).getMessage());
     }
 
     private void checkContentLength(HttpExchange exchange, int limit) throws BodyTooLarge {

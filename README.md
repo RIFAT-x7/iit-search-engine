@@ -551,7 +551,7 @@ The [planning document](PLANNED_FEATURES.md) preserves earlier supervisor questi
 and proposed phase numbering. The [original Phase 6 plan](docs/PHASE_6_MULTIFORMAT_INGESTION_PLAN.md)
 preserves the pre-implementation decisions. The [remaining roadmap](PLANNED_FEATURES.md#remaining-post-midterm-milestones)
 covers Phase 7 Bangla/Bijoy, Phase 8 LAN and practical security, Phase 9A classical
-retrieval and the separately planned OCR/images work,
+retrieval, Phase 9B native Bangla PDF fidelity, Phase 9C offline OCR,
 and Phase 10 final acceptance. Phase 8A prototypes read-only LAN retrieval
 for fictional data. Institutional deployment and access to nonpublic documents
 require separate security and permission approval. Posting-level incremental
@@ -581,6 +581,8 @@ src/
   DocumentFormat.java    Format identities and original media types
   IndexedContent.java    Original bytes and canonical text in a generation
   PdfTextExtractor.java  Bounded PDFBox text extraction
+  PdfOcr.java            Page rasterization for the optional OCR worker
+  OcrService.java        Supervision and limits for offline OCR extraction
   DocxTextExtractor.java Bounded POI package and body-text extraction
   TextProcessor.java     Token normalization and stop-word filtering
   InvertedIndex.java     Frequency and complete positional postings
@@ -1395,7 +1397,7 @@ remains the master inventory and historical commitment record. Phase 7G is close
 - Managed HTTP accepts one original per write. The DOCX byte limit is 5 MiB. TXT, PDF and restricted DOC retain 1 MiB limits. Phase 7F is closed for local acceptance following student-operated browser checks. Institutional deployment remains pending. See the [Phase 7F capacity record](docs/PHASE_7F_CAPACITY_RELIABILITY.md).
   TXT rejects NUL. PDF and DOCX extraction is confined to the existing supported
   profiles in mixed mode. Extracted text can differ from page layout and reading
-  order. OCR is unavailable. Parsing lacks comprehensive hostile-input isolation.
+  order. Optional offline OCR covers supported images and eligible scanned pages. Parsing lacks comprehensive hostile-input isolation.
   The restricted legacy DOC worker JVM is not an operating-system sandbox.
 - Unicode-aware tokenization supports English, Bangla and mixed-language search.
   Universal Unicode parity and extraction fidelity across file producers remain
@@ -1443,4 +1445,4 @@ remains the master inventory and historical commitment record. Phase 7G is close
   scalability and production security remain unverified. The application is a
   local and opt-in trusted-LAN academic prototype.
 
-Phase 9B is locally closed after student-reported acceptance. Phase 9C will address bounded English/Bangla OCR and image/scanned-PDF ingestion. Dedicated legacy Bijoy PDF recovery is planned after SPL-1.
+Phase 9B is locally closed after student-reported acceptance. Phase 9C adds optional offline OCR for PNG, JPEG and scanned PDF pages in mixed managed modes. The reader labels recognized text, and downloads preserve the original. The student reports all 36 manual acceptance checks passed. The final offline regression passed 1,169 checks, with 30 more in a separate LAN HTTP suite; current-build physical LAN browser acceptance remains pending. Dedicated legacy Bijoy PDF recovery is planned after SPL-1. [Phase 9C setup and acceptance](docs/PHASE_9C_OFFLINE_OCR.md)

@@ -91,7 +91,7 @@ const HighlightPresentation = (() => {
         return groups;
     }
 
-    function ranges(text, query, mode) {
+    function ranges(text, query, mode, pageBoundaries = false) {
         const source = tokens(text);
         if (!source || typeof query !== "string" || !query.trim()) { return []; }
         const selected = new Set();
@@ -99,7 +99,8 @@ const HighlightPresentation = (() => {
             const phrase = tokens(query);
             if (!phrase || phrase.length === 0) { return []; }
             for (let i = 0; i <= source.length - phrase.length; i++) {
-                if (phrase.every((word, offset) => word.term === source[i + offset].term)) {
+                if (phrase.every((word, offset) => word.term === source[i + offset].term)
+                        && (!pageBoundaries || !text.slice(source[i].start, source[i + phrase.length - 1].end).includes("\f"))) {
                     for (let offset = 0; offset < phrase.length; offset++) { selected.add(i + offset); }
                 }
             }

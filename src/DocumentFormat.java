@@ -2,7 +2,9 @@ enum DocumentFormat {
     TXT("text/plain; charset=utf-8"),
     PDF("application/pdf"),
     DOCX("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
-    DOC("application/msword");
+    DOC("application/msword"),
+    PNG("image/png"),
+    JPEG("image/jpeg");
 
     private final String originalMediaType;
 
@@ -11,4 +13,5 @@ enum DocumentFormat {
     }
 
     String originalMediaType() { return originalMediaType; }
+    boolean image() { return this == PNG || this == JPEG; }
 }

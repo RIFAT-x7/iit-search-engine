@@ -106,6 +106,7 @@ public class AdminHttpTests {
                     try (DocumentStore probe = new DocumentStore(ROOT)) { probe.listDocumentNames(); }
                 } finally { Files.move(saved, asset); }
             });
+            ocrTests();
             mixedTests();
         }
         System.out.println("Administrative HTTP: total passed: " + passed + "; total failed: " + failed);
@@ -503,8 +504,9 @@ public class AdminHttpTests {
                 check(legacy.headers().firstValue("X-Document-Rejection").orElse("").equals("pdf-legacy-font")
                         && text(legacy).contains("Unicode PDF"), "Legacy rejection and guidance");
                 var scan = upload("PUT", "clusters.pdf", PdfTextExtractorTests.imagePdf(false), PDF);
-                status(scan, 400);
-                check(scan.headers().firstValue("X-Document-Rejection").orElse("").equals("pdf-no-text"), "Image-only response");
+                status(scan, 503);
+                check(scan.headers().firstValue("X-Document-Rejection").orElse("").equals("ocr-unavailable"),
+                        "Image-only response identifies disabled OCR");
                 assertCanonical("clusters.pdf", utf8(PdfFidelityTests.MIXED));
                 assertDownload("clusters.pdf", repaired, PDF, "clusters.pdf");
                 status(request("DELETE", ROUTE + "?name=clusters.pdf", null, true, null), 200);
@@ -653,6 +655,33 @@ public class AdminHttpTests {
                 status(upload("PUT", "volume-0.pdf", exact, PDF), 200);
                 assertDownload("volume-0.pdf", exact, PDF, "volume-0.pdf");
                 check(!Files.exists(MIXED_ROOT.resolve("overflow.txt")), "Byte limit touched storage");
+            }
+        });
+    }
+
+    private static void ocrTests() throws Exception {
+        run("Managed OCR publishes canonical mixed text and preserves original bytes across restart", () -> {
+            byte[] png = OcrTests.image("png", 40, 40);
+            byte[] pdf = OcrTests.scanPdf(true, 1, false);
+            try (var server = SearchServer.start(new String[] {"--managed-mixed"}, OcrTests.OCR_DOUBLE)) {
+                check(text(get("/admin.html")).contains("managed-mixed-ocr"), "OCR upload mode");
+                status(upload("POST", "ocr.png", png, "image/png"), 201);
+                status(upload("POST", "ocr.pdf", pdf, PDF), 201);
+                assertDownload("ocr.png", png, "image/png", "ocr.png");
+                assertDownload("ocr.pdf", pdf, PDF, "ocr.pdf");
+                var textResponse = get("/document/text?name=ocr.pdf");
+                status(textResponse, 200);
+                check(textResponse.headers().firstValue("X-Extraction-Source").orElseThrow().equals("mixed")
+                        && text(textResponse).equals("Campus\n\f\n" + OcrTests.WORDS), "Mixed provenance and page boundary");
+                check(names(search("বাংলা পাঠাগার", "phrase")).equals(List.of("ocr.pdf", "ocr.png"))
+                        && names(search("Campus বাংলা", "phrase")).isEmpty(), "Expected OCR phrases only");
+                status(upload("PUT", "ocr.png", pdf, "image/png"), 400);
+                assertDownload("ocr.png", png, "image/png", "ocr.png");
+            }
+            try (var server = SearchServer.start(new String[] {"--managed-mixed"}, OcrTests.OCR_DOUBLE)) {
+                check(names(search("বাংলা পাঠাগার", "phrase")).equals(List.of("ocr.pdf", "ocr.png")), "Restart OCR search");
+                status(upload("DELETE", "ocr.png", null, null), 200);
+                status(upload("DELETE", "ocr.pdf", null, null), 200);
             }
         });
     }

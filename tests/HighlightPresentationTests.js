@@ -140,6 +140,11 @@ async function main() {
     await test("Complete normalized phrase includes punctuation-separated tokens only", () => {
         assert.deepEqual(words("Java, programming; java alone; JAVA programming.", "java programming", "phrase"), ["Java", "programming", "JAVA", "programming"]);
     });
+    await test("OCR phrase highlighting stays within its physical page", () => {
+        const text = "Campus\n\f\nবাংলা পাঠাগার";
+        assert.equal(highlight.ranges(text, "Campus বাংলা", "phrase", true).length, 0);
+        assert.equal(highlight.ranges(text, "বাংলা পাঠাগার", "phrase", true).length, 2);
+    });
     await test("Interrupted, reversed and partial phrases do not highlight", () => {
         for (const source of ["java other programming", "programming java", "java", "programming", "javascript programming"]) {
             assert.deepEqual(words(source, "java programming", "phrase"), []);

@@ -20,7 +20,7 @@ persistence. See the [final runbook](docs/PHASE_6F_FINAL_ACCEPTANCE_RUNBOOK.md).
 
 Phase 7A/7B Unicode search, Phase 7C restricted Bijoy ingestion and Phase 7D local administration are implemented. Phase 7D.5A through 7D.5C delivered local review and capacity improvements. The Phase 7D.5 usability follow-up clarifies review and supported formats and identifies candidate-limit rejections. Phase 7D.6 adds a bounded sequential browser upload queue. The historical Phase 7D.6 local-closure record predates this queue. Phase 7D.5 and 7D.6 are closed for local acceptance after the student passed the queue acceptance and all four final spinner and wording retest checks. Institutional deployment remains pending. See [the ingestion acceptance guide](docs/PHASE_7D_6_UPLOAD_QUEUE.md).
 
-Phase 7E direct legacy query conversion was implemented and tested, then deliberately withdrawn after the student selected Unicode typing for a simpler interface. The accepted implementation remains on local archive branch `archive/phase-7e-query-accepted` at `71b78a45886f73e72d2406ac336d135cdfa9a6ca`. Unicode Bangla and English queries remain supported. Bengali PDF extraction fidelity, physical LAN acceptance, OCR and institutional deployment remain open.
+Phase 7E direct legacy query conversion was implemented and tested, then deliberately withdrawn after the student selected Unicode typing for a simpler interface. The accepted implementation remains on local archive branch `archive/phase-7e-query-accepted` at `71b78a45886f73e72d2406ac336d135cdfa9a6ca`. Unicode Bangla and English queries remain supported. At that historical checkpoint Bengali PDF extraction fidelity, OCR, physical LAN acceptance and institutional deployment remained open; subsequent Phase 9B and 9C progress is recorded below.
 
 Phase 7F raises the DOCX original limit to 5 MiB, reuses checked archive parts during extraction, and lowers copying during index publication. Phase 7F is closed for local acceptance after the student-operated browser checks passed. Institutional deployment remains pending. See the [Phase 7F capacity record](docs/PHASE_7F_CAPACITY_RELIABILITY.md).
 
@@ -39,7 +39,7 @@ commitment record. Academic release does not imply institutional readiness.
 
 The student reaffirms both the final SPL-1 academic requirements and a usable IIT or hall office deployment. The student reports that basic fuzzy retrieval was a supervisor requirement and partial or substring retrieval was planned. Both were deferred during midterm. Phase 9A implements bounded classical fuzzy, prefix and substring retrieval for normalized English and Bangla and is locally closed after automated verification and student-reported browser acceptance. See the [Phase 9A implementation and evaluation](docs/PHASE_9A_CLASSICAL_RETRIEVAL.md). Semantic retrieval, wildcard search and autocomplete remain optional proposals whose scope needs confirmation.
 
-The upcoming document organization milestone retains metadata and date filtering, document organization and title or filename search. Evaluate genuine incremental indexing and persisted index structures against measured rebuild, retrieval and restart behavior before changing the publication model. OCR remains planned for scanned PDFs and images with English, Bangla and mixed-language evaluation.
+The upcoming document organization milestone retains metadata and date filtering, document organization and title or filename search. Evaluate genuine incremental indexing and persisted index structures against measured rebuild, retrieval and restart behavior before changing the publication model. Phase 9C implements optional bounded OCR for scanned PDFs and images with English, Bangla and mixed-language evaluation. The student reports all 36 manual acceptance checks passed; current-build physical LAN browser acceptance remains pending.
 
 Institutional deployment requires database-backed accounts, secure sessions, roles and document-level authorization, together with approved network security, document rights, installation, backup, restore, upgrades and recovery. The Phase 8A record has an earlier student-operated three-device pass. Current-build bilingual physical LAN acceptance and tests on the intended institutional network remain open. Mapping provenance and dependency distribution clearance remain separate requirements.
 
@@ -47,7 +47,7 @@ Modern XLSX and legacy XLS spreadsheet ingestion and search are planned after SP
 
 ## Final UI/UX polishing after core development
 
-A dedicated final polishing milestone remains planned after core development. The student reported that the upload-limit paragraph is excessively verbose and should eventually be presented more compactly. Replace exact byte counts with compact MB-style labels or bullets while preserving precise internal limits. Investigate the generic 251st-document resource-limit error and provide accurate, actionable collection-count feedback. Preserve accessibility, validation and security.
+A dedicated final polishing milestone remains planned after core development. The student reported that the upload-limit paragraph is excessively verbose and should eventually be presented more compactly. Replace exact byte counts with compact MB-style labels or bullets while preserving precise internal limits. Investigate the generic 251st-document resource-limit error and provide accurate, actionable collection-count feedback. Preserve accessibility, validation and security. The consolidated review must group formats sharing a limit, show formats according to actual configuration, improve upload progress and OCR feedback, simplify Bijoy review controls, address responsive layout and text overflow, improve actionable rejection messages, and consider drag-and-drop and consistent visual styling. The verbose paragraph reported during Phase 9C is a UI polishing requirement, not an OCR implementation defect.
 
 ## Remaining post-midterm milestones
 
@@ -64,7 +64,7 @@ document-access policies.
 | 8 — LAN and practical security | Phase 8A implements a private-interface, read-only LAN listener and keeps administration on the hosting desktop. Historical three-device acceptance is student-reported. Current-build bilingual acceptance is pending. Later practical access controls and institutional deployment require separate approval. |
 | 9A — Classical retrieval | Locally closed after student-reported browser acceptance and automated verification. |
 | 9B — Representative native Bangla PDF fidelity | Targeted cluster repair and evaluation locally closed after student-reported browser acceptance. [Phase 9B record](docs/PHASE_9B_BANGLA_PDF_FIDELITY.md) |
-| 9 — OCR and images | Planned separately under the historical Phase 9 scope. Evaluate image-based text recognition and ingestion, including scanned PDFs, after defining the accepted scope. |
+| 9C — OCR and images | Optional offline English/Bangla OCR for PNG, JPEG and eligible scanned PDF pages, with 36/36 student-reported manual acceptance checks passed. [Phase 9C record](docs/PHASE_9C_OFFLINE_OCR.md) |
 | 10 — Final acceptance | Overall SPL-1 final acceptance after the remaining milestones and their scoped verification. |
 
 Read the [Phase 8A LAN procedure](docs/PHASE_8A_LAN_FOUNDATION.md) for the
@@ -324,7 +324,7 @@ Mixed mode extracts canonical text from supported machine-readable PDF and
 DOCX documents. The result can differ from the original layout and reading
 order. Legacy DOC is a restricted isolated experiment outside normal admission.
 
-Phase 9B repairs selected native Bangla extraction failures. Broader PDF fidelity and bounded OCR for scanned files remain planned.
+Phase 9B repairs selected native Bangla extraction failures. Phase 9C covers bounded printed-text OCR for eligible scanned files. Broader PDF fidelity and representative institutional OCR evaluation remain planned.
 Unicode-aware indexing and Bengali retrieval for extracted text were implemented
 after midterm. Institutional use requires separate authorization, privacy controls
 and deployment evaluation.

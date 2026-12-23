@@ -10,9 +10,10 @@
     const refreshButton = byId("refresh-documents"), recovery = byId("recovery-panel"), acknowledge = byId("acknowledge-recovery");
     const replacementPanel = byId("replacement-panel"), targetLabel = byId("replacement-target");
     const collection = DocumentUi.mode(document.body.dataset.collectionMode);
-    const choices = collection.doc ? "TXT, PDF, DOCX or DOC" : collection.mixed ? "TXT, PDF or DOCX" : "TXT";
+    const choices = (collection.doc ? "TXT, PDF, DOCX or DOC" : collection.mixed ? "TXT, PDF or DOCX" : "TXT")
+        + (collection.ocr ? ", PNG or JPEG" : "");
     const MAX_QUEUE_FILES = 25;
-    const formatOrder = ["TXT", "PDF", "DOCX", "DOC"];
+    const formatOrder = collection.ocr ? ["TXT", "PDF", "DOCX", "DOC", "PNG", "JPEG"] : ["TXT", "PDF", "DOCX", "DOC"];
     const limits = document.body.dataset.uploadLimits?.split(",").map(Number);
     const uploadLimits = limits?.length === formatOrder.length
         && limits.every(value => Number.isSafeInteger(value) && value > 0)
@@ -46,12 +47,13 @@
         const admitted = formatOrder.filter(format => supportedFormat("file." + format));
         const sizes = admitted.map(format => format + " " + formatLimit(uploadLimits.get(format)));
         byId("upload-formats").textContent = "Choose up to " + MAX_QUEUE_FILES + " files. Limits per file: "
-            + sizes.join("; ") + ". Original bytes are preserved.";
+            + sizes.join("; ") + (collection.ocr ? ". Scanned PDFs use offline OCR." : ". Original bytes are preserved.");
     }
 
     function supportedFormat(name) {
         const format = DocumentUi.format(name);
         return collection.managed && format && (format.label !== "DOC" || collection.doc)
+            && (!format.image || collection.ocr)
             && (collection.mixed || format.label === "TXT") ? format : undefined;
     }
 
@@ -173,6 +175,8 @@
     }
     function resourceMessage(error) {
         if (!(error instanceof HttpFailure)) { return ""; }
+        const ocr = ocrMessage(error);
+        if (ocr) { return ocr; }
         if (error.code === 400 && error.reason === "pdf-legacy-font") {
             return "The PDF contains legacy SutonnyMJ text. Export the source as a Unicode PDF.";
         }
@@ -188,6 +192,20 @@
             if (error.reason === "parser-unavailable") { return "The text extractor could not read this document. Try saving a new copy."; }
         }
         return "";
+    }
+
+    function ocrMessage(error) {
+        const messages = new Map([
+            ["ocr-image", "Choose a valid PNG or JPEG whose extension matches the file."],
+            ["ocr-empty", "No recognizable text on an OCR page. Try a clearer scan or searchable PDF."],
+            ["ocr-limit", "OCR limit exceeded. Use a smaller image or split the PDF."],
+            ["ocr-unavailable", "Offline OCR is unavailable. Configure Tesseract 5 and restart the server."],
+            ["ocr-models", "Configure the English and Bengali OCR language models."],
+            ["ocr-timeout", "OCR timed out. Use a smaller image or split the PDF."],
+            ["ocr-busy", "Offline OCR is busy. Try again shortly."],
+            ["ocr-failed", "Offline OCR failed. Check the engine and language models or try a new scan."]
+        ]);
+        return [400, 413, 503].includes(error.code) ? messages.get(error.reason) ?? "" : "";
     }
     function discoveryMessage(error) {
         if (error instanceof HttpFailure) {
@@ -292,7 +310,7 @@
             message(confirmed + " Inventory could not be refreshed. Use Refresh inventory before another change.", "warning");
             return;
         }
-        const rejected = error instanceof HttpFailure && [400, 404, 409, 413, 415, 422].includes(error.code);
+        const rejected = error instanceof HttpFailure && ([400, 404, 409, 413, 415, 422].includes(error.code) || ocrMessage(error));
         if (mutation && !rejected) {
             uncertain = true;
             inventoryReady = false;
