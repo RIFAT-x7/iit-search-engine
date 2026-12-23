@@ -37,7 +37,7 @@ work, and [known limitations](docs/KNOWN_LIMITATIONS.md) records current
 evidence. This file remains the master feature inventory and historical
 commitment record. Academic release does not imply institutional readiness.
 
-The student reaffirms both the final SPL-1 academic requirements and a usable IIT or hall office deployment. The student reports that basic fuzzy retrieval was a supervisor requirement and partial or substring retrieval was planned. Both were deferred during midterm and remain open. A later retrieval milestone should implement basic fuzzy search using manually implemented classical IR techniques and evaluate English and Bangla approximate matching, prefix and substring matching, retrieval quality and performance. Semantic retrieval, wildcard search and autocomplete remain optional proposals whose scope needs confirmation.
+The student reaffirms both the final SPL-1 academic requirements and a usable IIT or hall office deployment. The student reports that basic fuzzy retrieval was a supervisor requirement and partial or substring retrieval was planned. Both were deferred during midterm. Phase 9A implements bounded classical fuzzy, prefix and substring retrieval for normalized English and Bangla and is locally closed after automated verification and student-reported browser acceptance. See the [Phase 9A implementation and evaluation](docs/PHASE_9A_CLASSICAL_RETRIEVAL.md). Semantic retrieval, wildcard search and autocomplete remain optional proposals whose scope needs confirmation.
 
 The upcoming document organization milestone retains metadata and date filtering, document organization and title or filename search. Evaluate genuine incremental indexing and persisted index structures against measured rebuild, retrieval and restart behavior before changing the publication model. OCR remains planned for scanned PDFs and images with English, Bangla and mixed-language evaluation.
 
@@ -62,7 +62,8 @@ document-access policies.
 | --- | --- |
 | 7 — Bangla Unicode/Bijoy | Unicode search and restricted explicit document conversion implemented; direct legacy query conversion was tested and withdrawn as described above. |
 | 8 — LAN and practical security | Phase 8A implements a private-interface, read-only LAN listener and keeps administration on the hosting desktop. Historical three-device acceptance is student-reported. Current-build bilingual acceptance is pending. Later practical access controls and institutional deployment require separate approval. |
-| 9 — OCR and images | Planned separately. Evaluate image-based text recognition and ingestion, including scanned PDFs, after defining the accepted scope. |
+| 9A — Classical retrieval | Implemented for student acceptance. |
+| 9 — OCR and images | Planned separately under the historical Phase 9 scope. Evaluate image-based text recognition and ingestion, including scanned PDFs, after defining the accepted scope. |
 | 10 — Final acceptance | Overall SPL-1 final acceptance after the remaining milestones and their scoped verification. |
 
 Read the [Phase 8A LAN procedure](docs/PHASE_8A_LAN_FOUNDATION.md) for the
@@ -267,7 +268,7 @@ Browser results show filename links, downloads and authentic previews without
 numerical scores. Keyword JSON retains its original numeric scores and schema.
 Fixed reader assets do not add a general file-serving route. Administrator bearer
 authentication and persistent managed files are implemented. User accounts,
-per-document authorization, OCR, partial/fuzzy/semantic retrieval,
+per-document authorization, OCR and semantic retrieval,
 persisted index structures, metadata/date filtering and general Bangla/Unicode IR
 are not implemented. Boolean parentheses, NOT,
 phrase operands and wildcards remain unsupported. UTF-8 transport alone does
@@ -322,17 +323,17 @@ Mixed mode extracts canonical text from supported machine-readable PDF and
 DOCX documents. The result can differ from the original layout and reading
 order. Legacy DOC is a restricted isolated experiment outside normal admission.
 
-OCR, Unicode-aware indexing and Bengali retrieval remain deferred. Scanned
-images would need OCR. Bengali text already present in a document would need
-separate tokenization and retrieval rules. Institutional use requires separate
-authorization, privacy controls and deployment evaluation.
+OCR for scanned images and broader native Bangla PDF fidelity remain planned.
+Unicode-aware indexing and Bengali retrieval for extracted text were implemented
+after midterm. Institutional use requires separate authorization, privacy controls
+and deployment evaluation.
 
 ## Roadmap
 
 Milestones through Phase 3.4 are complete and integrated. The November feedback
 replaced the earlier generic remaining-Phase-3 fuzzy priority with Phase 3.5
-usability work, now implemented through 3.5C. Fuzzy retrieval is deferred after midterm and requires
-explicit justification and agreement. The November 1 questions below retain
+usability work, now implemented through 3.5C. Fuzzy retrieval was deferred at
+midterm and later authorized for Phase 9A. The November 1 questions below retain
 their original historical context. Future phases in this table are proposals,
 not blanket supervisor approvals.
 
@@ -364,7 +365,8 @@ not blanket supervisor approvals.
 | 6D–6E | Completed and integrated | Persistent mixed collections, HTTP administration, canonical previews and readers, original downloads and Midnight Scholar integration. |
 | 6F | Multi-format milestone accepted | Offline application regression, student-operated Edge acceptance, learning manual and supervisor demonstration runbook. |
 | 7–10 | Remaining post-midterm milestones | See the [current Phase 7–10 roadmap](#remaining-post-midterm-milestones). |
-| Future algorithms | Deferred; not implemented | Partial/fuzzy, semantic or other additions only when explicitly justified and agreed after midterm. |
+| 9A | Locally closed after student-reported browser acceptance | Explicit fuzzy, prefix and substring retrieval. |
+| Future algorithms | Deferred | Semantic and other additions require separate agreement. |
 
 Access controls cannot wait for a later milestone if nonpublic files or shared network
 access are introduced earlier. The necessary identity checks, authorization,
@@ -442,3 +444,7 @@ The student reported all 18 physical acceptance checks passed for the implemente
 The active code returned to Phase 7D closure `9479cae6a591219ea87442f2809179bbffb5684f`. Restoration checks reported 204 individual passes and six managed Bijoy document test groups, with zero failures. The student visually verified the restored interface and successful Avro Unicode, Bijoy Unicode and regular English searches. These are student reports, separate from automated evidence. Document ingestion continues to convert explicitly selected legacy Bijoy into canonical Unicode search text and preserve original bytes. Direct legacy Bijoy query conversion and its controls are archived and are not active search features.
 
 The full restored offline runner `powershell.exe -NoProfile -File tests/RunFullRegression.ps1 -Offline` completed with native exit 0 in 79.63 seconds. Its 32 suite summaries report 1,042 passes, plus 14 tokenizer parity checks, for 1,056 passes, zero failures and three Windows symlink creation skips because the required privilege was unavailable. LAN HTTP ran. The runner reported managed processes exited and port 8080 free, and `target/regression-temp` was empty. The process-local PATH contained one Node executable. The log is retained at ignored `out/phase-7e-withdrawal-full-regression.log`. This is scoped local closure, not institutional deployment readiness.
+
+## Post-SPL Smart Search planning
+
+For the academic final, retain all six explicit modes and independently testable retrieval algorithms. The planned post-SPL primary interface would offer Smart Search, Exact Phrase Search and Advanced Search, with optional additional controls preserving individual retrieval modes. Smart Search would selectively coordinate Basic Keyword, Fuzzy, Prefix and Substring. Evaluate ranking fusion, exact-match priority, multi-term semantics, deduplication, false positives, work budgets, Top-K, highlighting consistency and English/Bangla relevance on representative institutional queries before choosing the coordination policy. Combining all results does not by itself establish better quality. See the [post-SPL roadmap](docs/POST_SPL_PRODUCT_ROADMAP.md).

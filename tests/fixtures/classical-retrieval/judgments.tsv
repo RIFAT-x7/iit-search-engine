@@ -1,0 +1,17 @@
+# mode<TAB>query<TAB>relevant filenames separated by commas (- means none)
+fuzzy	harbor	01-harbor.txt,02-harbour.txt
+fuzzy	harbr	01-harbor.txt
+fuzzy	habor	01-harbor.txt
+fuzzy	habror	01-harbor.txt
+fuzzy	মানচিতর	01-harbor.txt,02-harbour.txt
+fuzzy	harbr মানচিতর	01-harbor.txt
+fuzzy	CAFÉ	01-harbor.txt
+fuzzy	zzz	-
+prefix	harb	01-harbor.txt,02-harbour.txt,03-harborlight.txt
+prefix	মানচি	01-harbor.txt,02-harbour.txt
+prefix	পাঠাগার	03-harborlight.txt,06-map.txt
+prefix	map	06-map.txt
+substring	harbor	01-harbor.txt,03-harborlight.txt,04-seaharbor.txt
+substring	মানচিত্র	01-harbor.txt,02-harbour.txt,06-map.txt
+substring	arch	04-seaharbor.txt,06-map.txt
+substring	অজানা	-

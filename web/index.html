@@ -41,6 +41,9 @@
                     <label class="mode-option"><input type="radio" name="mode" value="keyword" checked><span class="mode-copy"><span class="mode-title">Basic Keyword Search</span><span class="mode-description">Any term. Ordered by relevance.</span></span></label>
                     <label class="mode-option"><input type="radio" name="mode" value="phrase"><span class="mode-copy"><span class="mode-title">Exact Phrase Search</span><span class="mode-description">Consecutive normalized words.</span></span></label>
                     <label class="mode-option"><input type="radio" name="mode" value="boolean"><span class="mode-copy"><span class="mode-title">Advanced Search</span><span class="mode-description">AND conditions. OR alternatives.</span></span></label>
+                    <label class="mode-option"><input type="radio" name="mode" value="fuzzy"><span class="mode-copy"><span class="mode-title">Fuzzy Search</span><span class="mode-description">Find words with small spelling differences.</span></span></label>
+                    <label class="mode-option"><input type="radio" name="mode" value="prefix"><span class="mode-copy"><span class="mode-title">Prefix Search</span><span class="mode-description">Match the beginning of a word.</span></span></label>
+                    <label class="mode-option"><input type="radio" name="mode" value="substring"><span class="mode-copy"><span class="mode-title">Substring Search</span><span class="mode-description">Match anywhere inside a word.</span></span></label>
                 </fieldset>
                 <fieldset id="advanced-search" hidden disabled aria-describedby="advanced-help">
                     <legend>Advanced Search groups</legend>
@@ -60,7 +63,7 @@
                         <label for="query">Search text</label>
                         <div class="query-field"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input type="search" id="query" name="q" aria-describedby="search-help" placeholder="Enter a word or phrase…" required></div>
                     </div>
-                    <div class="keyword-limit-control"><label for="keyword-limit">Keyword result limit</label>
+                    <div class="keyword-limit-control"><label for="keyword-limit">Ranked result limit</label>
                         <select id="keyword-limit" aria-describedby="keyword-limit-help" disabled>
                             <option value="" selected>All results</option>
                             <option value="1">Top 1</option>
@@ -73,9 +76,10 @@
                 </div>
                 <p id="search-help" class="search-help">Basic mode matches any searchable term. Phrase mode requires consecutive words after normalization.</p>
                 <details class="syntax-help"><summary>About search modes and result limits</summary>
-                    <p id="keyword-limit-help">Keyword limits require JavaScript. Without it, searches remain unrestricted.
-                        This limit does not apply to phrase or Advanced Search. Basic results are relevance-ordered;
-                        phrase and Advanced Search matches are filename-ordered.</p>
+                    <p>Fuzzy, Prefix and Substring require every searchable query word to match. Fuzzy words shorter than four Unicode
+                        code points match exactly. Prefix and Substring require at least three code points per searchable word.</p>
+                    <p id="keyword-limit-help">The result limit requires JavaScript and applies to ranked modes. Without JavaScript, the form omits Top-K.
+                        Phrase and Advanced Search return matches in filename order.</p>
                 </details>
                 <noscript><p class="noscript-note">Without JavaScript, enter a manual AND/OR expression in Search text for Advanced Search:
                     AND before OR. Use single searchable words; stop-word operands, parentheses and NOT are not supported.

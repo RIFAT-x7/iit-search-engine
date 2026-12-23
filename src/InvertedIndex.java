@@ -71,4 +71,7 @@ public class InvertedIndex {
 
     public int getUniqueTermCount() { return postings.size(); }
     public int getTotalTokens() { return totalTokens; }
+
+    // Build once per published generation. Entries share the postings' term strings.
+    List<String> sortedVocabulary() { return postings.keySet().stream().sorted().toList(); }
 }

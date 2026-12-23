@@ -88,7 +88,7 @@ try {
     & $node (Join-Path $PSScriptRoot 'TokenizerParity.js') $java $testPath
     if ($LASTEXITCODE -ne 0) { throw 'JavaScript/Java tokenizer parity failed' }
     foreach ($suite in 'BaselineTests', 'PositionalIndexTests', 'UnicodeRetrievalTests', 'PhraseSearchTests', 'BooleanSearchTests',
-            'TopKSearchTests', 'ShowcaseCorpusTests', 'IndexedDocumentTests', 'RuntimeRebuildTests', 'ManagedDocumentTests', 'MixedManagedDocumentTests',
+            'TopKSearchTests', 'ClassicalRetrievalTests', 'ShowcaseCorpusTests', 'IndexedDocumentTests', 'RuntimeRebuildTests', 'ManagedDocumentTests', 'MixedManagedDocumentTests',
             'PdfTextExtractorTests', 'DocxTextExtractorTests') {
         Write-Host "Java suite $suite"
         & $java "-Djava.io.tmpdir=$temp" -cp $testPath $suite
@@ -100,6 +100,7 @@ try {
     Assert-FreePort
     Invoke-LanHttpRegression (Join-Path $PSScriptRoot 'RunLanHttpTests.ps1') $testPath
     if ([Environment]::GetEnvironmentVariables('Process').Contains('IIT_LAN_TEST_ADDRESS')) { Assert-FreePort }
+    & (Join-Path $PSScriptRoot 'StartClassicalRetrievalAcceptance.ps1') -SmokeTest -TestClassPath $testPath
 
     foreach ($asset in 'web/app.js', 'web/highlight.js', 'web/document-ui.js', 'web/reader.js', 'web/admin.js',
             'tests/BrowserClientTests.js', 'tests/HighlightPresentationTests.js', 'tests/AdminBrowserTests.js') {

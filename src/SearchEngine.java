@@ -33,12 +33,14 @@ public class SearchEngine {
     static final class EngineState {
         private final List<Document> documents;
         private final InvertedIndex index;
+        private final List<String> vocabulary;
         private final Map<String, IndexedContent> indexedDocuments;
 
         private EngineState(List<Document> documents, InvertedIndex index,
                             Map<String, IndexedContent> indexedDocuments) {
             this.documents = List.copyOf(documents);
             this.index = index;
+            this.vocabulary = index.sortedVocabulary();
             // Preserve the existing null-name lookup behavior (a missing document).
             this.indexedDocuments = Collections.unmodifiableMap(new HashMap<>(indexedDocuments));
         }
@@ -187,6 +189,11 @@ public class SearchEngine {
             results.set(j + 1, current);
         }
         return results;
+    }
+
+    ClassicalRetrieval.Outcome searchClassical(String query, ClassicalRetrieval.Mode mode, Integer k) {
+        EngineState snapshot = state;
+        return ClassicalRetrieval.search(query, mode, k, snapshot.vocabulary, snapshot.index, snapshot.documents);
     }
 
     /**

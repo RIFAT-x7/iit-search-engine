@@ -15,8 +15,9 @@ and ranking. The aim is to understand these algorithms and eventually apply
 them to public or supervisor-authorized IIT documents.
 
 The current browser and HTTP JSON API support ranked keyword search with optional
-optimized Top-K selection, exact phrase retrieval, and explicit Boolean AND/OR
-retrieval, original-byte viewing/downloading, snippets and safe highlighting.
+optimized Top-K selection, exact phrase retrieval, explicit Boolean AND/OR,
+and bounded Fuzzy, Prefix and Substring search. Documents have source previews,
+highlighted reading and original-byte downloads.
 Startup selects one of three fictional demo collections or one of two opt-in
 managed collections. Both managed modes expose the browser Document Manager
 for authenticated add, replace and delete operations. Each update rebuilds
@@ -113,8 +114,8 @@ intent; the parser does not accept them. IEEE Xplore inspired the group layout,
 without metadata fields or an additional retrieval algorithm.
 
 Scores remain in Java and keyword JSON; only their browser display is hidden.
-Fuzzy/semantic search, PDF, images/OCR, Bangla processing, metadata/date filtering
-and deployment remain deferred proposals requiring further agreement. Real IIT
+At the midterm checkpoint, fuzzy/semantic search, PDF, images/OCR, Bangla processing,
+metadata/date filtering and deployment were deferred. Real IIT
 use would still require document rights, authorization, security and hosting
 decisions. The historical [November 1 supervisor agenda](PLANNED_FEATURES.md#questions-for-the-supervisor-november-1-2026)
 is retained separately.
@@ -125,9 +126,10 @@ Java owns validation, indexing and retrieval; browser code presents results.
 
 | Component | Responsibility |
 | --- | --- |
-| `TextProcessor` | Manual ASCII tokenization; filtered keyword terms and complete phrase positions |
+| `TextProcessor` | Unicode normalization and tokenization for searchable terms and complete phrase positions |
 | `InvertedIndex` | Frequency and positional postings; existing manually implemented IR structures |
-| `SearchEngine` | Keyword/Top-K/phrase/Boolean retrieval; one volatile `EngineState` containing ordered metadata, postings, statistics and original bytes |
+| `SearchEngine` | Publishes one volatile `EngineState` containing metadata, postings, sorted vocabulary, statistics and original bytes |
+| `ClassicalRetrieval`, `BoundedEditDistance` | Bounded vocabulary expansion, posting joins and ranking for the three Phase 9A modes |
 | `DocumentStore` | Owns one managed directory and engine; bounded validation, serialized mutations, staging, rollback and reload |
 | `SearchServer` | Loopback HTTP routes, fixed assets, startup/shutdown and four workers with a bounded queue |
 | `AdminDocumentHandler` | Bearer/Host/Origin checks and bounded raw-body administration through the store |
@@ -191,7 +193,7 @@ one crash-atomic transaction; see the learning guide for recovery details.
   rebuild preserves the previously built index.
 - A JDK HTTP server at `127.0.0.1:8080`: exact `GET /health` returns HTTP 200,
   `Content-Type: text/plain; charset=utf-8`, and the two-byte body `OK`.
-- Exact `GET /search?q=...&mode=...` selects keyword, phrase or Boolean retrieval.
+- Exact `GET /search?q=...&mode=...` selects keyword, phrase, Boolean, fuzzy, prefix or substring retrieval.
   Missing mode or mode=keyword preserves the original query/results JSON with
   numeric scores. Phrase/Boolean JSON includes mode and filename-only results.
 - Optional `k` in keyword mode dispatches directly to `searchTopK()` and uses the
@@ -200,7 +202,7 @@ one crash-atomic transaction; see the learning guide for recovery details.
 - Query parsing requires one nonblank `q`, splits parameters before decoding,
   handles percent escapes and `+` as space, and rejects duplicate `q`, malformed
   escapes, invalid UTF-8, and parameters without `name=value` syntax. An optional
-  single mode must be exactly keyword, phrase or boolean; invalid/duplicate modes
+  single mode must be one of those six case-sensitive values. Invalid or duplicate modes
   and malformed Boolean expressions return descriptive JSON HTTP 400.
 - A supplied `k` must consist only of ASCII decimal digits and represent an int
   from 1 through 2147483647. Leading zeros are accepted. Empty/blank values,
@@ -306,6 +308,7 @@ acceptance remains pending.
 | Missing or `keyword` | Ranked keyword search; optional positive `k` selects optimized Top-K | query, results; each result has filename and numeric score |
 | `phrase` | Exact normalized phrase | query, mode=phrase, results; each result has filename only |
 | `boolean` | Explicit AND/OR expression | query, mode=boolean, results; each result has filename only |
+| `fuzzy`, `prefix`, `substring` | Bounded ranked retrieval for all distinct searchable query words; optional positive `k` | query, mode, results; each result has filename, numeric score and matchedTerms |
 
 Mode values are case-sensitive; Boolean operators inside q are case-insensitive.
 All examples below use the default six-document startup unless stated otherwise.
@@ -353,11 +356,11 @@ If K exceeds the matching count, every match is returned. For example, `java`
 with `k=10` returns the two results in the unrestricted example. Valid unknown
 queries still return HTTP 200 with an empty results array.
 
-K is keyword-only and must be a single ASCII-digit decimal value from 1 through
+K is available in ranked modes and must be a single ASCII-digit decimal value from 1 through
 `Integer.MAX_VALUE` (2147483647); `003` is valid. There is no whitespace trimming
 or support for signs, fractions, exponent/radix notation or Unicode digits.
 Overflow and duplicates are errors. Maximum K is valid without proportional heap
-preallocation. Missing K preserves full search, including its legacy JSON.
+preallocation. Missing K preserves full keyword search and its legacy JSON.
 
 `GET /search?q=java&k=0` returns HTTP **400**:
 
@@ -402,6 +405,23 @@ documents returns an empty array:
 ```json
 {"query":"zzzznomatchingterm","results":[]}
 ```
+
+### Fuzzy, Prefix and Substring search
+
+Choose one of these modes explicitly using the browser's Search mode options.
+Every distinct searchable word must match within the same document. Fuzzy uses
+bounded Levenshtein distance. Prefix matches the start of an indexed word and
+Substring matches anywhere inside it. The three modes prefer exact word matches
+and use filename order to break equal scores.
+
+`GET /search?mode=fuzzy&q=harbr&k=1` looks for a word one edit from
+`harbr`, such as `harbor`, and requests the top result. Each result has
+`filename`, `score` and `matchedTerms`. The response has `query`, `mode`
+and `results`. The browser uses the matched indexed words to mark complete
+tokens in the original spelling of the indexed text. A query that exceeds the
+mode's work or expansion limit returns HTTP 400 with guidance.
+
+See the [Phase 9A retrieval guide and student acceptance procedure](docs/PHASE_9A_CLASSICAL_RETRIEVAL.md).
 
 ### Invalid query
 
@@ -530,11 +550,12 @@ and Phase 3.4B to `39f8353`, each without a merge commit.
 The [planning document](PLANNED_FEATURES.md) preserves earlier supervisor questions
 and proposed phase numbering. The [original Phase 6 plan](docs/PHASE_6_MULTIFORMAT_INGESTION_PLAN.md)
 preserves the pre-implementation decisions. The [remaining roadmap](PLANNED_FEATURES.md#remaining-post-midterm-milestones)
-covers Phase 7 Bangla/Bijoy, Phase 8 LAN and practical security, Phase 9 OCR/images,
+covers Phase 7 Bangla/Bijoy, Phase 8 LAN and practical security, Phase 9A classical
+retrieval and the separately planned OCR/images work,
 and Phase 10 final acceptance. Phase 8A prototypes read-only LAN retrieval
 for fictional data. Institutional deployment and access to nonpublic documents
 require separate security and permission approval. Posting-level incremental
-indexing, metadata filtering, watchers, fuzzy and semantic search are deferred.
+indexing, metadata filtering, watchers and semantic search are deferred.
 
 ## Technology and academic scope
 
@@ -1362,7 +1383,7 @@ analysis and final viva preparation.
 The student's current priority is the [SPL-1 academic final roadmap](docs/SPL1_FINAL_ROADMAP.md).
 The [post-SPL product roadmap](docs/POST_SPL_PRODUCT_ROADMAP.md) retains the
 longer-term institutional work. [Known limitations](docs/KNOWN_LIMITATIONS.md)
-records current Phase 7G evidence, and [PLANNED_FEATURES.md](PLANNED_FEATURES.md)
+records current evidence, and [PLANNED_FEATURES.md](PLANNED_FEATURES.md)
 remains the master inventory and historical commitment record. Phase 7G is closed for local acceptance following student-reported browser checks.
 
 - The default and existing collection modes bind only `127.0.0.1:8080`.
@@ -1378,7 +1399,8 @@ remains the master inventory and historical commitment record. Phase 7G is close
   The restricted legacy DOC worker JVM is not an operating-system sandbox.
 - Unicode-aware tokenization supports English, Bangla and mixed-language search.
   Universal Unicode parity and extraction fidelity across file producers remain
-  unverified. Metadata/date filters and classical fuzzy retrieval remain planned.
+  unverified. Phase 9A adds bounded fuzzy, prefix and substring matching and
+  has completed student-reported browser acceptance and local closure. Metadata/date filters remain planned.
   Semantic retrieval remains an optional proposal.
 - Boolean grammar supports explicit AND/OR and single searchable operands only.
   No parser parentheses, NOT, multiword/phrase operands, wildcards or nested

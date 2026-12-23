@@ -1,3 +1,16 @@
+async function loadMatchedTerms(name, query, mode) {
+    if (!query?.trim()) { return []; }
+    try {
+        const parameters = new URLSearchParams({ q: query, mode });
+        const response = await fetch("/search?" + parameters.toString());
+        if (!response.ok) { return []; }
+        const data = await response.json();
+        return data.results.find(result => result.filename === name)?.matchedTerms ?? [];
+    } catch {
+        return [];
+    }
+}
+
 async function loadDocument() {
     const heading = document.getElementById("document-name");
     const content = document.getElementById("document-text");
@@ -42,7 +55,9 @@ async function loadDocument() {
         // Duplicate/invalid highlighting parameters still allow a plain-text document to be read.
         const query = parameters.getAll("q").length === 1 ? parameters.get("q") : "";
         const mode = parameters.getAll("mode").length === 1 ? parameters.get("mode") : "";
-        const matches = HighlightPresentation.ranges(text, query, mode);
+        const matches = HighlightPresentation.usesMatchedTerms(mode)
+            ? HighlightPresentation.matchedTermRanges(text, await loadMatchedTerms(name, query, mode))
+            : HighlightPresentation.ranges(text, query, mode);
         HighlightPresentation.render(content, text, matches);
         showStatus(text.length === 0 ? "Empty document."
             : matches.length ? "Matching tokens highlighted." : "No verified highlights; showing indexed text.",

@@ -110,11 +110,26 @@ final class LanHttpTests {
                             && text(get(lan, "/search?q=%E0%A7%9C")).contains("unicode.txt")
                             && text(get(lan, "/search?q=%E0%A7%9C")).equals(text(get(LOCAL, "/search?q=%E0%A7%9C")))
                             && Arrays.equals(get(lan, "/document/download?name=unicode.txt").body(), bilingual));
+            String fuzzyQuery = "/search?mode=fuzzy&q=harbr+"
+                    + java.net.URLEncoder.encode("বাংরা", StandardCharsets.UTF_8);
+            String fuzzy = text(get(lan, fuzzyQuery));
+            check("LAN bilingual fuzzy is identical to loopback and carries indexed matched terms",
+                    fuzzy.equals(text(get(LOCAL, fuzzyQuery))) && fuzzy.contains("unicode.txt")
+                            && fuzzy.contains("\"matchedTerms\":[\"harbor\",\"বাংলা\"]"));
+            check("LAN supports prefix and substring with the same bounded ranked API",
+                    text(get(lan, "/search?mode=prefix&q=lant&k=1")).contains("\"matchedTerms\":[\"lantern\"]")
+                            && text(get(lan, "/search?mode=prefix&q=tern")).endsWith("\"results\":[]}")
+                            && text(get(lan, "/search?mode=substring&q=tern")).contains("\"matchedTerms\":[\"lantern\"]")
+                            && get(lan, "/search?mode=prefix&q=la").statusCode() == 400);
             check("Bilingual replacement publishes new index and original to both listeners",
                     write("PUT", "unicode.txt", bilingualReplacement, DocumentFormat.TXT) == 200
                             && text(get(lan, "/search?q=%E0%A6%A8%E0%A6%A4%E0%A7%81%E0%A6%A8")).contains("unicode.txt")
                             && !text(get(lan, "/search?q=%E0%A6%AC%E0%A6%BE%E0%A6%82%E0%A6%B2%E0%A6%BE")).contains("unicode.txt")
                             && Arrays.equals(get(lan, "/document/download?name=unicode.txt").body(), bilingualReplacement));
+            check("LAN approximate retrieval observes replacement without stale vocabulary",
+                    text(get(lan, fuzzyQuery)).endsWith("\"results\":[]}")
+                            && text(get(lan, "/search?mode=prefix&q=" + java.net.URLEncoder.encode("নতুন", StandardCharsets.UTF_8)))
+                                    .contains("unicode.txt"));
             String results = text(get(lan, "/search?q=lantern"));
             check("LAN search reflects the same published index as loopback",
                     results.equals(text(get(LOCAL, "/search?q=lantern")))

@@ -32,12 +32,19 @@ function showStatus(message, state) {
     statusMessage.setAttribute("data-state", state);
 }
 
-async function loadPreview(container, filename, query, mode, requestId, signal) {
+function isRanked(mode) {
+    return mode === "keyword" || HighlightPresentation.usesMatchedTerms(mode);
+}
+
+async function loadPreview(container, filename, query, mode, requestId, signal, matchedTerms) {
     try {
         const response = await fetch("/document/text?" + new URLSearchParams({ name: filename }), { signal });
         const text = await DocumentUi.canonicalText(response);
         if (requestId !== latestRequestId || signal.aborted) { return; }
-        const excerpt = HighlightPresentation.snippet(text, HighlightPresentation.ranges(text, query, mode));
+        const matches = HighlightPresentation.usesMatchedTerms(mode)
+            ? HighlightPresentation.matchedTermRanges(text, matchedTerms)
+            : HighlightPresentation.ranges(text, query, mode);
+        const excerpt = HighlightPresentation.snippet(text, matches);
         if (!excerpt) {
             container.textContent = text.length ? "Preview unavailable." : "Empty document.";
             container.setAttribute("data-state", text.length ? "unavailable" : "empty");
@@ -219,7 +226,7 @@ function clearSearch() {
     showStatus("", "initial");
     resultList.setAttribute("aria-busy", "false");
     submitButton.disabled = false;
-    keywordLimit.disabled = selectedMode() !== "keyword";
+    keywordLimit.disabled = !isRanked(selectedMode());
 }
 
 for (const input of modeInputs) {
@@ -252,7 +259,7 @@ form.addEventListener("submit", async (event) => {
     resultList.setAttribute("aria-busy", "true");
     submitButton.disabled = true;
 
-    const limit = mode === "keyword" ? keywordLimit.value : "";
+    const limit = isRanked(mode) ? keywordLimit.value : "";
     const parameters = new URLSearchParams({ q: query, mode });
     if (limit !== "") {
         parameters.set("k", limit);
@@ -276,10 +283,13 @@ form.addEventListener("submit", async (event) => {
             return;
         }
 
+        const usesMatchedTerms = HighlightPresentation.usesMatchedTerms(mode);
+        const pendingPreviews = [];
         for (const result of data.results) {
             const item = document.createElement("li");
             if (typeof result.filename !== "string"
-                    || (mode === "keyword" && (typeof result.score !== "number" || !Number.isFinite(result.score)))) {
+                    || (isRanked(mode) && !Number.isFinite(result.score))
+                    || (usesMatchedTerms && !HighlightPresentation.validMatchedTerms(result.matchedTerms))) {
                 throw new Error("Invalid search result.");
             }
             const parameters = new URLSearchParams({ name: result.filename });
@@ -314,11 +324,24 @@ form.addEventListener("submit", async (event) => {
                 : "Indexed document";
             item.appendChild(type);
             resultList.appendChild(item);
-            void loadPreview(excerpt, result.filename, query, mode, requestId, controller.signal);
+            if (usesMatchedTerms) {
+                pendingPreviews.push({ excerpt, result });
+            } else {
+                void loadPreview(excerpt, result.filename, query, mode, requestId, controller.signal);
+            }
         }
+        // A broad ranked query can return many results. Keep at most four new-mode previews in flight.
+        let nextPreview = 0;
+        async function loadPendingPreviews() {
+            while (requestId === latestRequestId && nextPreview < pendingPreviews.length) {
+                const { excerpt, result } = pendingPreviews[nextPreview++];
+                await loadPreview(excerpt, result.filename, query, mode, requestId, controller.signal, result.matchedTerms);
+            }
+        }
+        for (let i = 0; i < Math.min(4, pendingPreviews.length); i++) { void loadPendingPreviews(); }
         showStatus(limit !== ""
             ? "Showing " + data.results.length + " ranked result(s) (Top " + limit + " limit)."
-            : data.results.length + (mode === "keyword" ? " result(s) found."
+            : data.results.length + (isRanked(mode) ? " result(s) found."
                 : mode === "phrase" ? " phrase match(es) found." : " Boolean match(es) found."), "ready");
     } catch (error) {
         if (requestId === latestRequestId) {

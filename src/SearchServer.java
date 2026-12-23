@@ -181,6 +181,9 @@ public class SearchServer {
                         } else if ("boolean".equals(request.mode())) {
                             sendJson(exchange, 200, documentJson(request.query(), request.mode(),
                                     engine.searchBoolean(request.query())));
+                        } else if (request.classicalMode() != null) {
+                            sendJson(exchange, 200, classicalJson(request,
+                                    engine.searchClassical(request.query(), request.classicalMode(), request.k()).hits()));
                         } else {
                             sendJson(exchange, 200, searchJson(request.query(),
                                     request.k() == null ? engine.search(request.query())
@@ -336,8 +339,8 @@ public class SearchServer {
         }
     }
 
-    // A null limit preserves the existing full keyword search; no default Top-K.
-    private record SearchRequest(String query, String mode, Integer k) { }
+    // A null limit requests the full result set.
+    private record SearchRequest(String query, String mode, Integer k, ClassicalRetrieval.Mode classicalMode) { }
 
     static String parseDocumentName(String rawQuery) {
         if (rawQuery == null) { throw new IllegalArgumentException(); }
@@ -420,17 +423,19 @@ public class SearchServer {
         }
         if (mode == null) {
             mode = "keyword";
-        } else if (!"keyword".equals(mode) && !"phrase".equals(mode) && !"boolean".equals(mode)) {
+        }
+        ClassicalRetrieval.Mode classical = ClassicalRetrieval.Mode.fromWire(mode);
+        if (classical == null && !"keyword".equals(mode) && !"phrase".equals(mode) && !"boolean".equals(mode)) {
             throw new IllegalArgumentException("mode must be keyword or phrase or boolean.");
         }
         Integer k = null;
         if (kValue != null) {
-            if (!"keyword".equals(mode)) {
+            if (classical == null && !"keyword".equals(mode)) {
                 throw new IllegalArgumentException("k is supported only in keyword mode.");
             }
             k = parseK(kValue);
         }
-        return new SearchRequest(query, mode, k);
+        return new SearchRequest(query, mode, k, classical);
     }
 
     private static int parseK(String value) {
@@ -495,6 +500,24 @@ public class SearchServer {
             response.append("{\"filename\":")
                     .append(jsonString(result.getDocument().getFilename()))
                     .append(",\"score\":").append(result.getScore()).append('}');
+        }
+        return response.append("]}").toString();
+    }
+
+    private static String classicalJson(SearchRequest request, List<ClassicalRetrieval.Hit> hits) {
+        StringBuilder response = new StringBuilder("{\"query\":");
+        response.append(jsonString(request.query())).append(",\"mode\":")
+                .append(jsonString(request.mode())).append(",\"results\":[");
+        for (int i = 0; i < hits.size(); i++) {
+            if (i > 0) { response.append(','); }
+            var hit = hits.get(i);
+            response.append("{\"filename\":").append(jsonString(hit.document().getFilename()))
+                    .append(",\"score\":").append(hit.score()).append(",\"matchedTerms\":[");
+            for (int t = 0; t < hit.matchedTerms().size(); t++) {
+                if (t > 0) { response.append(','); }
+                response.append(jsonString(hit.matchedTerms().get(t)));
+            }
+            response.append("]}");
         }
         return response.append("]}").toString();
     }

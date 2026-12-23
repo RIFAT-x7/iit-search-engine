@@ -60,7 +60,8 @@ function client(mode = "default") {
     advanced.appendChild(validation);
     const radios = [Object.assign(element(), { value: "keyword", checked: true }),
         Object.assign(element(), { value: "phrase", checked: false }),
-        Object.assign(element(), { value: "boolean", checked: false })];
+        Object.assign(element(), { value: "boolean", checked: false }),
+        ...["fuzzy", "prefix", "substring"].map(value => Object.assign(element(), { value, checked: false }))];
     const requests = [];
     const previewRequests = [];
     form.querySelector = (selector) => selector.startsWith("button") ? button : radios.find(radio => radio.checked);
@@ -148,6 +149,50 @@ async function test(name, check) {
 }
 
 async function main() {
+    await test("All classical modes submit explicitly with Top-K and use server-selected source tokens", async () => {
+        for (const mode of ["fuzzy", "prefix", "substring"]) {
+            const page = client("lan-read");
+            page.mode(mode);
+            page.limit("1");
+            const pending = page.submit("harbr মানচিতর");
+            const parameters = new URL(page.requests[0].url, "http://localhost").searchParams;
+            assert.equal(parameters.get("mode"), mode);
+            assert.equal(parameters.get("k"), "1");
+            page.respond(0, { results: [{ filename: "mixed.txt", score: 4, matchedTerms: ["harbor", "মানচিত্র"] }] });
+            await pending;
+            assert.equal(page.status.textContent, "Showing 1 ranked result(s) (Top 1 limit).");
+            await page.previewResponse(0, "<tag> HARBOR ও মানচিত্র। harbr");
+            assert.deepEqual(page.excerpt().children.filter(node => node.tagName === "mark").map(node => node.textContent),
+                ["HARBOR", "মানচিত্র"]);
+            assert.equal(new URL(page.list.children[0].children[0].attributes.href, "http://localhost").searchParams.get("mode"), mode);
+            assert.equal(page.manager.hidden, true);
+        }
+    });
+    await test("Classical previews keep a bounded queue and abandon it on query changes", async () => {
+        const page = client();
+        page.mode("fuzzy");
+        const pending = page.submit("harbr");
+        page.respond(0, { results: Array.from({ length: 6 }, (_, i) =>
+            ({ filename: i + ".txt", score: 2, matchedTerms: ["harbor"] })) });
+        await pending;
+        assert.equal(page.previewRequests.length, 4);
+        await page.previewResponse(0, "Harbor");
+        assert.equal(page.previewRequests.length, 5);
+        page.editQuery("other");
+        assert.equal(page.previewRequests[1].options.signal.aborted, true);
+        await page.previewResponse(1, "Harbor");
+        assert.equal(page.previewRequests.length, 5);
+        assert.deepEqual(page.texts(), []);
+    });
+    await test("Classical budget errors show the server message", async () => {
+        const page = client();
+        page.mode("substring");
+        const pending = page.submit("abc");
+        page.respond(0, { error: "Bad request: Use a longer word or exact search." }, false);
+        await pending;
+        assert.equal(page.status.textContent, "Bad request: Use a longer word or exact search.");
+        assert.deepEqual(page.texts(), []);
+    });
     await test("Keyword requests hide numeric scores and preserve order", async () => {
         const page = client();
         const pending = page.submit("java & search");
@@ -277,9 +322,10 @@ async function main() {
         assert.match(html, /<input type="search"[^>]*name="q"[^>]*required>/);
         assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML/);
     });
-    await test("Third native radio and help describe Boolean syntax without changing GET fallback", async () => {
+    await test("Native form lists all six modes and keeps Boolean help and a single default", async () => {
         const html = fs.readFileSync("web/index.html", "utf8");
-        assert.equal([...html.matchAll(/type="radio" name="mode"/g)].length, 3);
+        assert.deepEqual([...html.matchAll(/type="radio" name="mode" value="([^"]+)"/g)].map(match => match[1]),
+            ["keyword", "phrase", "boolean", "fuzzy", "prefix", "substring"]);
         assert.match(html, /<label class="mode-option"><input type="radio" name="mode" value="boolean"><span class="mode-copy"><span class="mode-title">Advanced Search<\/span>/);
         assert.match(html, /AND before OR/);
         assert.match(html, /parentheses and NOT are not supported/);
@@ -690,7 +736,7 @@ async function main() {
     });
     await test("Native Top-K select has an explicit label, fixed choices and safe no-JavaScript fallback", async () => {
         const html = fs.readFileSync("web/index.html", "utf8");
-        assert.match(html, /<label for="keyword-limit">Keyword result limit<\/label>/);
+        assert.match(html, /<label for="keyword-limit">Ranked result limit<\/label>/);
         const select = html.match(/<select\b([^>]*)>([\s\S]*?)<\/select>/);
         assert.ok(select);
         assert.match(select[1], /id="keyword-limit"/);
@@ -702,8 +748,8 @@ async function main() {
             [["", "All results"], ["1", "Top 1"], ["3", "Top 3"], ["5", "Top 5"], ["10", "Top 10"]]);
         assert.match(options[0][2], /\bselected\b/);
         assert.equal(options.filter(option => /\bselected\b/.test(option[2])).length, 1);
-        assert.match(html, /id="keyword-limit-help"[\s\S]*Keyword limits require JavaScript/);
-        assert.match(html, /Without it, searches remain unrestricted/);
+        assert.match(html, /id="keyword-limit-help"[^>]*>The result limit requires JavaScript and applies to ranked modes/);
+        assert.match(html, /Without JavaScript, the form omits Top-K/);
         assert.doesNotMatch(html, /name="k"/);
         assert.match(html, /<form[^>]*action="\/search"[^>]*method="get"/);
         const css = fs.readFileSync("web/styles.css", "utf8");

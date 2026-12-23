@@ -27,12 +27,38 @@ async function reader(parameters, text = "Java, programming.\nOriginal text.", r
     document.getElementById = id => elements[id]; const requests = [];
     await vm.runInNewContext(fs.readFileSync("web/document-ui.js", "utf8") + "\n" + fs.readFileSync("web/reader.js", "utf8"), {
         document, URLSearchParams, TextDecoder, HighlightPresentation: highlight, window: { location: { search: parameters } },
-        async fetch(url) { requests.push(url); if (response.error) { throw new Error("offline"); } return { ...response, headers: { get: () => response.type ?? "text/plain; charset=utf-8" },
+        async fetch(url) {
+            requests.push(url);
+            if (url.startsWith("/search?")) {
+                return { ok: !!response.search, async json() { return { results: response.search }; } };
+            }
+            if (response.error) { throw new Error("offline"); } return { ...response, headers: { get: () => response.type ?? "text/plain; charset=utf-8" },
             async arrayBuffer() { if (response.bodyError) { throw new Error("decode"); } return new TextEncoder().encode(text); } }; }
     });
     return { elements, requests };
 }
 async function main() {
+    await test("Classical reader obtains server evidence and marks original source tokens", async () => {
+        const source = "🗺 Cafe\u0301 — মানচিত্র; মানচিতর.";
+        const query = "CAFE মানচিতর";
+        const page = await reader("?" + new URLSearchParams({ name: "notes.txt", q: query, mode: "fuzzy" }), source,
+            { ok: true, search: [{ filename: "other.txt", matchedTerms: ["মানচিতর"] },
+                { filename: "notes.txt", matchedTerms: ["café", "মানচিত্র"] }] });
+        const content = page.elements["document-text"];
+        assert.equal(content.textContent, source);
+        assert.deepEqual(content.children.filter(node => node.tagName === "mark").map(node => node.textContent),
+            ["Cafe\u0301", "মানচিত্র"]);
+        assert.equal(page.requests[1], "/search?" + new URLSearchParams({ q: query, mode: "fuzzy" }));
+        assert.equal(page.elements["download-original"].attributes.href, "/document/download?name=notes.txt");
+    });
+    await test("Classical reader falls back to unmarked source if evidence is stale or unavailable", async () => {
+        for (const response of [{ ok: true }, { ok: true, search: [{ filename: "notes.txt", matchedTerms: ["harbor", "registry"] }] }]) {
+            const page = await reader("?name=notes.txt&q=harb+reg&mode=prefix", "Harbor only", response);
+            assert.equal(page.elements["document-text"].textContent, "Harbor only");
+            assert.equal(page.elements["document-text"].children.some(node => node.tagName === "mark"), false);
+            assert.equal(page.elements["reader-status"].textContent, "No verified highlights; showing indexed text.");
+        }
+    });
     await test("Bilingual reader and snippet preserve original text and safely mark a phrase", async () => {
         const bangla = "\u09ac\u09be\u0982\u09b2\u09be";
         const source = "<script>" + bangla + " harbor</script> " + bangla + " harbor";

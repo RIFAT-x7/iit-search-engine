@@ -19,3 +19,7 @@ This track follows the SPL-1 academic final. The student intends a usable IIT or
 | Final | Authorized institutional pilot deployment, not approved | Requires stakeholder approval, document rights, security and operating readiness, and target-network acceptance. Record pilot evidence separately from academic release. |
 
 The student and stakeholders must settle real-document rights, hosting, identities, roles and pilot scope. Product work remains open after an academic release.
+
+## Planned post-SPL Smart Search
+
+The proposed primary interface has Smart Search, Exact Phrase Search and Advanced Search. Smart Search would selectively coordinate Basic Keyword, Fuzzy, Prefix and Substring retrieval, with optional additional search options preserving individual controls. Retain the independently testable underlying algorithms. Evaluate ranking fusion, exact-match priority, multi-term semantics, deduplication, false positives, workload budgets, Top-K, highlighting consistency and English/Bangla relevance using representative institutional queries before selecting a coordination policy. Combining all results does not establish improved retrieval quality. This feature is planned after SPL and is outside the academic final. All six explicit modes remain in the academic final.

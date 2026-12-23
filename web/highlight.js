@@ -125,6 +125,24 @@ const HighlightPresentation = (() => {
         return source.filter((word, i) => selected.has(i)).map(word => ({ start: word.start, end: word.end }));
     }
 
+    function usesMatchedTerms(mode) {
+        return mode === "fuzzy" || mode === "prefix" || mode === "substring";
+    }
+
+    function validMatchedTerms(terms) {
+        return Array.isArray(terms) && terms.length >= 1 && terms.length <= 6
+            && terms.every(term => typeof term === "string" && term.length >= 1 && term.length <= 256);
+    }
+
+    function matchedTermRanges(text, terms) {
+        if (!validMatchedTerms(terms)) { return []; }
+        const remaining = new Set(terms);
+        const matches = (tokens(text) ?? []).filter(word => terms.includes(word.term));
+        for (const word of matches) { remaining.delete(word.term); }
+        // Search and text requests can straddle a managed replacement.
+        return remaining.size ? [] : matches.map(word => ({ start: word.start, end: word.end }));
+    }
+
     function splitsSurrogate(text, position) {
         const before = text.charCodeAt(position - 1);
         const after = text.charCodeAt(position);
@@ -186,7 +204,7 @@ const HighlightPresentation = (() => {
         if (trailing) { container.appendChild(document.createTextNode("…")); }
     }
 
-    return { tokens, ranges, snippet, render };
+    return { tokens, ranges, snippet, render, usesMatchedTerms, validMatchedTerms, matchedTermRanges };
 })();
 
 if (typeof module !== "undefined" && module.exports) { module.exports = HighlightPresentation; }
