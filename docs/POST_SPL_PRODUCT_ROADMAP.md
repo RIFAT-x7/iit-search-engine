@@ -1,0 +1,21 @@
+# Post-SPL institutional product roadmap
+
+This track follows the SPL-1 academic final. The student intends a usable IIT or hall office product. Actual institutional deployment is not approved. The [master inventory](../PLANNED_FEATURES.md) retains historical commitments. The [academic roadmap](SPL1_FINAL_ROADMAP.md) has priority until the final. [Known limitations](KNOWN_LIMITATIONS.md) records current evidence.
+
+| Priority | Work and status | Acceptance, dependencies and rationale |
+| --- | --- | --- |
+| High | Larger per-format and collection capacities, deferred; thousands of documents and realistic concurrent users | Measure ingest, replacement, deletion, search, restart and recovery on authorized workloads. Measure peak server and worker heap and process memory. Raise bounds only when justified. |
+| High | Genuine incremental indexing and persistent index structures, evaluation planned | Compare correctness, atomic publication, restart, recovery, storage and performance before adopting a design. |
+| High | Native large DOC, inherited fonts and producer compatibility, partly implemented | Use authorized documents and reviewed transcriptions. Verify HTTP rejection with a genuine binary DOC with more than 256 eligible groups. The prior oversized DOC rejection tested bytes. |
+| High | Improved PDF extraction and OCR quality, planned | Evaluate scanned PDFs and images in English, Bangla and mixed languages against representative ground truth, failure paths and resource bounds. Rights and corpus availability are dependencies. |
+| High | Institutional accounts, roles, permissions, audit logs and security, planned | Agree identity, visibility and authorization policies for search results, snippets, originals and direct endpoints. Verify isolation, auditability and recovery. |
+| High | TLS, approved hosting and network boundaries, planned | Obtain stakeholder approval and complete target-environment security and physical multi-device acceptance. |
+| High | Installation, backup, restore, upgrades, monitoring and recovery, planned | Demonstrate installation, recovery, restore and upgrade with representative data. |
+| High | Mapping provenance, dependency licenses and distribution clearance, unresolved | Resolve source provenance, notices and distribution rights before publication or distribution. |
+| Medium | Modern XLSX and legacy XLS spreadsheet ingestion and search, planned after SPL | Evaluate worksheet-aware and row/cell-aware extraction, result context and previews, original-byte downloads, English and Unicode Bangla, and evaluated Bijoy support. Bound parsing, prohibit macro and formula execution, and enforce document authorization. Excluded from the current academic final. |
+| Medium | Advanced metadata, categories, organization, bulk management, version history and improved duplicate detection, planned | Agree workflows and lifecycle with users, preserve originals and permissions, and test migration and recovery. |
+| Medium | Autocomplete, spelling suggestions, wildcard search and optional semantic retrieval, proposed | Confirm need and scope. Evaluate quality, performance and resource budgets. These are not confirmed original supervisor requirements. |
+| Medium | Office-user feedback, usability studies and accessibility refinement, planned | Obtain authorized representative feedback and verify agreed acceptance criteria. |
+| Final | Authorized institutional pilot deployment, not approved | Requires stakeholder approval, document rights, security and operating readiness, and target-network acceptance. Record pilot evidence separately from academic release. |
+
+The student and stakeholders must settle real-document rights, hosting, identities, roles and pilot scope. Product work remains open after an academic release.

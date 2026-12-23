@@ -615,7 +615,7 @@ public class AdminHttpTests {
             }
         });
         run("Mixed document count and aggregate original bytes map to 413", () -> {
-            for (int i = 0; i < 100; i++) { Files.createFile(MIXED_ROOT.resolve("count-" + i + ".txt")); }
+            for (int i = 0; i < 250; i++) { Files.createFile(MIXED_ROOT.resolve("count-" + i + ".txt")); }
             try (var server = SearchServer.start(new String[] {"--managed-mixed"})) {
                 status(upload("POST", "overflow.txt", utf8("overflow"), "text/plain"), 413);
                 check(!Files.exists(MIXED_ROOT.resolve("overflow.txt")), "Count limit touched storage");
@@ -625,7 +625,7 @@ public class AdminHttpTests {
                     check(Files.exists(MIXED_ROOT.resolve("count-0.txt")), "External drift allowed a mutation");
                 } finally { Files.delete(external); }
             } finally {
-                for (int i = 0; i < 100; i++) { Files.delete(MIXED_ROOT.resolve("count-" + i + ".txt")); }
+                for (int i = 0; i < 250; i++) { Files.delete(MIXED_ROOT.resolve("count-" + i + ".txt")); }
             }
             byte[] exact = PdfTextExtractorTests.exactLimitPdf();
             for (int i = 0; i < 32; i++) { Files.write(MIXED_ROOT.resolve("volume-" + i + ".pdf"), exact); }

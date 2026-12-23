@@ -2,14 +2,21 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.List;
 
 final class IndexedContent {
     private final Document document;
     private final DocumentFormat format;
     private final byte[] originalBytes;
     private final String extractedText;
+    private final List<String> normalizedTokens;
 
     IndexedContent(Document document, DocumentFormat format, byte[] originalBytes, String extractedText) {
+        this(document, format, originalBytes, extractedText, null);
+    }
+
+    IndexedContent(Document document, DocumentFormat format, byte[] originalBytes, String extractedText,
+                   List<String> normalizedTokens) {
         Objects.requireNonNull(document, "document");
         if (document.getId() <= 0) {
             throw new IllegalArgumentException("Document ID must be positive.");
@@ -20,6 +27,7 @@ final class IndexedContent {
         this.format = Objects.requireNonNull(format, "format");
         this.extractedText = Objects.requireNonNull(extractedText, "extractedText");
         this.originalBytes = Objects.requireNonNull(originalBytes, "originalBytes").clone();
+        this.normalizedTokens = normalizedTokens == null ? null : List.copyOf(normalizedTokens);
     }
 
     private IndexedContent(Document document, IndexedContent original) {
@@ -27,6 +35,7 @@ final class IndexedContent {
         this.format = original.format;
         this.extractedText = original.extractedText;
         this.originalBytes = original.originalBytes;
+        this.normalizedTokens = original.normalizedTokens;
     }
 
     IndexedContent withDocument(Document next) {
@@ -47,5 +56,6 @@ final class IndexedContent {
     DocumentFormat format() { return format; }
     int originalSize() { return originalBytes.length; }
     byte[] copyOriginalBytes() { return originalBytes.clone(); }
+    List<String> normalizedTokens() { return normalizedTokens; }
     String extractedText() { return extractedText; }
 }

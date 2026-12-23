@@ -174,6 +174,15 @@ final class ManagedBijoyDocumentTests {
         var state = new ManagedBijoyMetadata.State(settings, journal);
         byte[] encoded = ManagedBijoyMetadata.encode(state);
         check(ManagedBijoyMetadata.decode(encoded).equals(state), "maximum DOCX metadata round trip");
+        var compact = new java.util.TreeMap<String, ManagedBijoyMetadata.Selection>();
+        var oneGroup = new DocxBijoySelection.Selection(all.binding(), all.converterVersion(), List.of(0));
+        for (int i = 0; i < 250; i++) { compact.put("doc-" + i + ".docx", oneGroup); }
+        var largerState = new ManagedBijoyMetadata.State(compact, null);
+        check(ManagedBijoyMetadata.decode(ManagedBijoyMetadata.encode(largerState)).equals(largerState),
+                "250 compact selections round trip");
+        compact.replaceAll((name, selection) -> all);
+        expect(DocumentStore.CollectionLimitException.class,
+                () -> ManagedBijoyMetadata.encode(new ManagedBijoyMetadata.State(compact, null)));
         var ranges = java.util.stream.IntStream.range(0, 257)
                 .mapToObj(i -> new edu.du.iit.spl1.docworker.protocol.BijoyRequest.Group(i, i + 1)).toList();
         var legacy = new edu.du.iit.spl1.docworker.protocol.BijoyRequest.Selection("a".repeat(64),

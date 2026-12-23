@@ -122,7 +122,7 @@ final class Phase7fCapacityTests {
         profileWorker(original);
     }
 
-    private static void profileWorker(byte[] original) throws Exception {
+    static void profileWorker(byte[] original) throws Exception {
         Path workerJava = Path.of(System.getenv("IIT_DOC_WORKER_JAVA"));
         Path stage = Path.of(System.getenv("IIT_DOC_WORKER_STAGING"));
         var bundle = new DocWorkerBundle(Path.of(System.getenv("IIT_DOC_WORKER_INSTALL")), workerJava,
@@ -172,6 +172,11 @@ final class Phase7fCapacityTests {
             var heap = java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
             System.err.printf("worker-heap usedBytes=%d committedBytes=%d maxBytes=%d%n",
                     heap.getUsed(), heap.getCommitted(), heap.getMax());
+            for (var pool : java.lang.management.ManagementFactory.getMemoryPoolMXBeans()) {
+                if (pool.getType() == java.lang.management.MemoryType.HEAP) {
+                    System.err.printf("worker-heap pool=%s peakUsedBytes=%d%n", pool.getName(), pool.getPeakUsage().getUsed());
+                }
+            }
         }
     }
 

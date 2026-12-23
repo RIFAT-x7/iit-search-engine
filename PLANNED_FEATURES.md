@@ -25,9 +25,29 @@ Phase 7E direct legacy query conversion was implemented and tested, then deliber
 Phase 7F raises the DOCX original limit to 5 MiB, reuses checked archive parts during extraction, and lowers copying during index publication. Phase 7F is closed for local acceptance after the student-operated browser checks passed. Institutional deployment remains pending. See the [Phase 7F capacity record](docs/PHASE_7F_CAPACITY_RELIABILITY.md).
 
 Preserve local-only administration, read-only LAN, restricted DOC admission and earlier deferred security and acceptance requirements. Mapping provenance and distribution clearance remain unresolved.
+Phase 7G raises the managed mixed document-count ceiling to 250 and reuses normalized tokens during rebuilds. The retained-corpus and populated-collection measurements leave real-world Bangla PDF fidelity, larger byte limits and genuine large legacy DOC profiling open. Phase 7G is closed for local acceptance following the student-reported browser checks. See the [Phase 7G operational record](docs/PHASE_7G_OPERATIONAL_CAPACITY.md).
+
+## Current SPL-1 and office scope
+
+The student has revised the strategy: complete the SPL-1 academic final first,
+then pursue comprehensive institutional product development. The
+[academic roadmap](docs/SPL1_FINAL_ROADMAP.md) defines the current sequence,
+the [post-SPL roadmap](docs/POST_SPL_PRODUCT_ROADMAP.md) retains longer-term
+work, and [known limitations](docs/KNOWN_LIMITATIONS.md) records current
+evidence. This file remains the master feature inventory and historical
+commitment record. Academic release does not imply institutional readiness.
+
+The student reaffirms both the final SPL-1 academic requirements and a usable IIT or hall office deployment. The student reports that basic fuzzy retrieval was a supervisor requirement and partial or substring retrieval was planned. Both were deferred during midterm and remain open. A later retrieval milestone should implement basic fuzzy search using manually implemented classical IR techniques and evaluate English and Bangla approximate matching, prefix and substring matching, retrieval quality and performance. Semantic retrieval, wildcard search and autocomplete remain optional proposals whose scope needs confirmation.
+
+The upcoming document organization milestone retains metadata and date filtering, document organization and title or filename search. Evaluate genuine incremental indexing and persisted index structures against measured rebuild, retrieval and restart behavior before changing the publication model. OCR remains planned for scanned PDFs and images with English, Bangla and mixed-language evaluation.
+
+Institutional deployment requires database-backed accounts, secure sessions, roles and document-level authorization, together with approved network security, document rights, installation, backup, restore, upgrades and recovery. The Phase 8A record has an earlier student-operated three-device pass. Current-build bilingual physical LAN acceptance and tests on the intended institutional network remain open. Mapping provenance and dependency distribution clearance remain separate requirements.
+
+Modern XLSX and legacy XLS spreadsheet ingestion and search are planned after SPL, outside the current academic final. Evaluate worksheet-aware and row/cell-aware extraction, context and previews, original-byte downloads, English and Unicode Bangla, and Bijoy support with explicit evaluation. Require bounded parsing, no macro or formula execution, and document authorization. See the [post-SPL product roadmap](docs/POST_SPL_PRODUCT_ROADMAP.md).
+
 ## Final UI/UX polishing after core development
 
-A dedicated final polishing milestone remains planned after core development. The student reported that the upload-limit paragraph is excessively verbose and should eventually be presented more compactly. Review this with the rest of the interface during that milestone.
+A dedicated final polishing milestone remains planned after core development. The student reported that the upload-limit paragraph is excessively verbose and should eventually be presented more compactly. Replace exact byte counts with compact MB-style labels or bullets while preserving precise internal limits. Investigate the generic 251st-document resource-limit error and provide accurate, actionable collection-count feedback. Preserve accessibility, validation and security.
 
 ## Remaining post-midterm milestones
 
@@ -41,7 +61,7 @@ document-access policies.
 | Phase | Status and scope |
 | --- | --- |
 | 7 — Bangla Unicode/Bijoy | Unicode search and restricted explicit document conversion implemented; direct legacy query conversion was tested and withdrawn as described above. |
-| 8 — LAN and practical security | Phase 8A implements a private-interface, read-only LAN listener and keeps administration on the hosting desktop. Three-device acceptance is pending. Later practical access controls and institutional deployment require separate approval. |
+| 8 — LAN and practical security | Phase 8A implements a private-interface, read-only LAN listener and keeps administration on the hosting desktop. Historical three-device acceptance is student-reported. Current-build bilingual acceptance is pending. Later practical access controls and institutional deployment require separate approval. |
 | 9 — OCR and images | Planned separately. Evaluate image-based text recognition and ingestion, including scanned PDFs, after defining the accepted scope. |
 | 10 — Final acceptance | Overall SPL-1 final acceptance after the remaining milestones and their scoped verification. |
 

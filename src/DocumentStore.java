@@ -46,7 +46,7 @@ public final class DocumentStore implements AutoCloseable {
     public static final int DEFAULT_MAX_DOCUMENT_BYTES = 1024 * 1024;
     // Mirror the DOCX extractor's private input cap.
     static final int DEFAULT_MIXED_DOCUMENT_BYTES = DocxTextExtractor.MAX_INPUT;
-    private static final int MAX_MIXED_DOCUMENTS = 100;
+    static final int MAX_MIXED_DOCUMENTS = 250;
     private static final int MAX_MIXED_BYTES = 33_554_432;
     private static final int MAX_MIXED_TEXT_UNITS = 2_000_000;
     private static final int MAX_MIXED_POSITIONS = 500_000;
@@ -333,6 +333,14 @@ public final class DocumentStore implements AutoCloseable {
         Path next = work.resolve("next");
         Path previous = work.resolve("previous");
         byte[] oldBytes = old == null ? null : old.copyOriginalBytes();
+        var previousSettings = new ManagedBijoyMetadata.State(publishedSettings, null);
+        boolean metadataUpdate = selection != null || publishedSettings.containsKey(filename);
+        var journal = metadataUpdate ? new ManagedBijoyMetadata.State(publishedSettings,
+                new ManagedBijoyMetadata.Pending(filename, ManagedBijoyMetadata.fingerprint(oldBytes),
+                        ManagedBijoyMetadata.fingerprint(content), selection)) : null;
+        var nextSettings = metadataUpdate ? journal.settle(true) : previousSettings;
+        byte[] journalBytes = metadataUpdate ? ManagedBijoyMetadata.encode(journal) : null;
+        byte[] settledBytes = metadataUpdate ? ManagedBijoyMetadata.encode(nextSettings) : null;
         checkLocations();
         // Leftovers are never replayed. Retain at most these two files so no
         // fallible cleanup is needed after publication.
@@ -342,16 +350,10 @@ public final class DocumentStore implements AutoCloseable {
         checkLocations();
         requireBytes(target, oldBytes);
 
-        var previousSettings = new ManagedBijoyMetadata.State(publishedSettings, null);
-        boolean metadataUpdate = selection != null || publishedSettings.containsKey(filename);
-        var journal = metadataUpdate ? new ManagedBijoyMetadata.State(publishedSettings,
-                new ManagedBijoyMetadata.Pending(filename, ManagedBijoyMetadata.fingerprint(oldBytes),
-                        ManagedBijoyMetadata.fingerprint(content), selection)) : null;
-        var nextSettings = metadataUpdate ? journal.settle(true) : previousSettings;
         try {
             if (metadataUpdate) {
                 initializeSettings();
-                persistSettings(journal);
+                publishSettingsFile(SETTINGS, journalBytes);
                 afterMove.beforeOriginalMove();
             }
             if (operation == Operation.DELETE) { atomicMove(target, previous); }
@@ -360,7 +362,7 @@ public final class DocumentStore implements AutoCloseable {
             verifyOriginals(candidate);
             if (metadataUpdate) {
                 if (!readSettings().equals(journal)) { throw new IOException("Managed Bijoy journal changed."); }
-                persistSettings(nextSettings);
+                publishSettingsFile(SETTINGS, settledBytes);
             } else {
                 verifySettings(previousSettings.settings());
             }
@@ -421,7 +423,7 @@ public final class DocumentStore implements AutoCloseable {
     }
 
     private final class Preparation {
-        private final SearchEngine.Candidate candidate = engine.new Candidate();
+        private final SearchEngine.Candidate candidate = engine.new Candidate(admission != Admission.TXT_ONLY);
         private long originalBytes;
         private long textUnits;
         private int remainingPositions = admission == Admission.TXT_ONLY ? Integer.MAX_VALUE : MAX_MIXED_POSITIONS;

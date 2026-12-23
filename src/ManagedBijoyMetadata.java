@@ -16,7 +16,7 @@ import java.util.TreeMap;
 final class ManagedBijoyMetadata {
     static final int MAX_BYTES = 256 * 1024;
     private static final int MAGIC = 0x49425431; // IBT1
-    private static final int MAX_DOCUMENTS = 100;
+    private static final int MAX_DOCUMENTS = DocumentStore.MAX_MIXED_DOCUMENTS;
     private static final String DOCX_MODE = "explicit-groups";
     private static final String DOC_MODE = "explicit-ranges";
     private static final String ENCODING = "bijoy-2000";
@@ -66,7 +66,7 @@ final class ManagedBijoyMetadata {
     }
 
     static byte[] encode(State state) throws IOException {
-        if (state.settings().size() > MAX_DOCUMENTS) { throw new IOException("Too many managed Bijoy entries."); }
+        if (state.settings().size() > MAX_DOCUMENTS) { throw new DocumentStore.CollectionLimitException("Too many managed Bijoy entries."); }
         var buffer = new ByteArrayOutputStream();
         try (var output = new DataOutputStream(buffer)) {
             output.writeInt(MAGIC);
@@ -74,6 +74,7 @@ final class ManagedBijoyMetadata {
             for (var entry : new TreeMap<>(state.settings()).entrySet()) {
                 output.writeUTF(entry.getKey());
                 writeSelection(output, entry.getValue());
+                checkEncodedSize(buffer.size());
             }
             output.writeBoolean(state.pending() != null);
             if (state.pending() != null) {
@@ -85,8 +86,14 @@ final class ManagedBijoyMetadata {
                 if (pending.selection() != null) { writeSelection(output, pending.selection()); }
             }
         }
-        if (buffer.size() > MAX_BYTES) { throw new IOException("Managed Bijoy metadata is too large."); }
+        checkEncodedSize(buffer.size());
         return buffer.toByteArray();
+    }
+
+    private static void checkEncodedSize(int size) throws DocumentStore.CollectionLimitException {
+        if (size > MAX_BYTES) {
+            throw new DocumentStore.CollectionLimitException("Managed Bijoy metadata is too large.");
+        }
     }
 
     static State decode(byte[] bytes) throws IOException {

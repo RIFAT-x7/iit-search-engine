@@ -293,8 +293,9 @@ Phase 8A adds an explicit dual-listener mode,
 `data/lan-demo/` mixed store. The desktop manager stays on
 `127.0.0.1:8080`; the selected private interface exposes read-only
 search and document access. The [LAN procedure](docs/PHASE_8A_LAN_FOUNDATION.md)
-covers host validation, the proposed scoped firewall rule and the
-pending two-laptop acceptance.
+covers host validation, the proposed scoped firewall rule and historical
+student-reported two-laptop acceptance. Current-build bilingual physical LAN
+acceptance remains pending.
 
 ## JSON Search API
 
@@ -859,9 +860,9 @@ crash-atomic.
 An exact-name lookup captures one generation's format, metadata and canonical
 text. Original bytes are owned by the generation and returned as defensive
 copies. Managed TXT still uses strict UTF-8, rejects NUL, and preserves empty
-content, BOM and line endings. The default per-document limit is 1,048,576
-bytes. PDF and DOCX retain their existing extractor limits even when a larger
-store limit is configured. Only mixed collections are capped at 100 documents,
+content, BOM and line endings. The default TXT limit is 1,048,576 bytes.
+PDF, DOCX and restricted DOC retain their format-specific extractor limits when
+a larger store limit is configured. Only mixed collections are capped at 250 documents,
 33,554,432 original bytes, 2,000,000 canonical UTF-16 units and 500,000 tokenizer
 positions including stop words.
 
@@ -1356,7 +1357,13 @@ state and viva examples. [Manual #17](learnings/05-phase6-multiformat-ingestion.
 connects mixed ingestion to the existing IR core through traces, complexity
 analysis and final viva preparation.
 
-## Current limitations
+## Current roadmap and limitations
+
+The student's current priority is the [SPL-1 academic final roadmap](docs/SPL1_FINAL_ROADMAP.md).
+The [post-SPL product roadmap](docs/POST_SPL_PRODUCT_ROADMAP.md) retains the
+longer-term institutional work. [Known limitations](docs/KNOWN_LIMITATIONS.md)
+records current Phase 7G evidence, and [PLANNED_FEATURES.md](PLANNED_FEATURES.md)
+remains the master inventory and historical commitment record. Phase 7G is closed for local acceptance following student-reported browser checks.
 
 - The default and existing collection modes bind only `127.0.0.1:8080`.
   Opt-in Phase 8A uses plain HTTP for unauthenticated read-only access to a
@@ -1369,12 +1376,17 @@ analysis and final viva preparation.
   profiles in mixed mode. Extracted text can differ from page layout and reading
   order. OCR is unavailable. Parsing lacks comprehensive hostile-input isolation.
   The restricted legacy DOC worker JVM is not an operating-system sandbox.
-- ASCII-focused lowercase letter/digit tokenization limits Bangla and other
-  Unicode search. Metadata/date filters, fuzzy matching and semantic search
-  remain outside the current scope.
+- Unicode-aware tokenization supports English, Bangla and mixed-language search.
+  Universal Unicode parity and extraction fidelity across file producers remain
+  unverified. Metadata/date filters and classical fuzzy retrieval remain planned.
+  Semantic retrieval remains an optional proposal.
 - Boolean grammar supports explicit AND/OR and single searchable operands only.
   No parser parentheses, NOT, multiword/phrase operands, wildcards or nested
   expression tree. UI OR groups are expanded strings, not parser parentheses.
+- Phase 7G reuses normalized token sequences for unchanged mixed-collection
+  documents during rebuild. The mixed document-count ceiling is 250, with the
+  original-byte, canonical text and position ceilings still enforced. See the
+  [Phase 7G operational record](docs/PHASE_7G_OPERATIONAL_CAPACITY.md).
 - Managed updates rebuild the full collection; no posting-level incremental
   removal/replacement or stable sparse IDs. Candidate construction temporarily
   needs memory for old and new generations. No pagination or broad load benchmark.

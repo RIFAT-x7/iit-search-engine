@@ -270,15 +270,15 @@ final class MixedManagedDocumentTests {
 
     private static void countLimit() throws Exception {
         try (Fixture f = new Fixture()) {
-            for (int i = 0; i < 100; i++) { f.write(i + ".txt", new byte[0]); }
+            for (int i = 0; i < 250; i++) { f.write(i + ".txt", new byte[0]); }
             try (DocumentStore store = DocumentStore.openMixed(f.root)) {
-                check(store.listDocumentNames().size() == 100, "Exact count cap");
+                check(store.listDocumentNames().size() == 250, "Exact count cap");
                 limit("count", () -> store.add("overflow.txt", new byte[0]));
             }
             f.write("overflow.txt", new byte[0]);
             limit("count", () -> { try (var ignored = DocumentStore.openMixed(f.root)) {} });
             try (DocumentStore txt = new DocumentStore(f.root)) {
-                check(txt.listDocumentNames().size() == 101, "Mixed count cap leaked into TXT mode");
+                check(txt.listDocumentNames().size() == 251, "Mixed count cap leaked into TXT mode");
             }
         }
     }

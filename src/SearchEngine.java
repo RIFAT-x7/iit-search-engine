@@ -89,20 +89,29 @@ public class SearchEngine {
         private final List<Document> documents = new ArrayList<>();
         private InvertedIndex index = new InvertedIndex();
         private final Map<String, IndexedContent> contents = new HashMap<>();
+        private final boolean retainTokens;
+
+        Candidate() { this(false); }
+
+        Candidate(boolean retainTokens) { this.retainTokens = retainTokens; }
 
         int add(String filename, DocumentFormat format, byte[] bytes, String text, int remainingPositions)
                 throws IOException {
-            return add(filename, text, remainingPositions, document -> new IndexedContent(document, format, bytes, text));
+            ensureOpen();
+            List<String> tokens = processor.tokenize(text);
+            return add(filename, tokens, remainingPositions,
+                    document -> new IndexedContent(document, format, bytes, text, retainTokens ? tokens : null));
         }
 
         int add(IndexedContent original, int remainingPositions) throws IOException {
-            return add(original.document().getFilename(), original.extractedText(), remainingPositions, original::withDocument);
+            ensureOpen();
+            List<String> tokens = original.normalizedTokens();
+            if (tokens == null) { tokens = processor.tokenize(original.extractedText()); }
+            return add(original.document().getFilename(), tokens, remainingPositions, original::withDocument);
         }
 
-        private int add(String filename, String text, int remainingPositions,
+        private int add(String filename, List<String> tokens, int remainingPositions,
                         java.util.function.Function<Document, IndexedContent> content) throws IOException {
-            ensureOpen();
-            List<String> tokens = processor.tokenize(text);
             if (tokens.size() > remainingPositions) {
                 throw new DocumentStore.CollectionLimitException("Managed collection exceeds the tokenizer position limit.");
             }
