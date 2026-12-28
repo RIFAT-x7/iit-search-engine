@@ -26,6 +26,7 @@ public final class DocumentVisibilityTests {
             }
             migration(root);
             failures(root);
+            independentProtection(root);
             isolation(root);
             canonicalReuse(root);
             benchmark(root);
@@ -34,6 +35,41 @@ public final class DocumentVisibilityTests {
             try (var contents = Files.walk(root)) {
                 for (Path file : contents.sorted(Comparator.reverseOrder()).toList()) { Files.delete(file); }
             }
+        }
+    }
+
+    private static void independentProtection(Path parent) throws Exception {
+        Path collection = Files.createDirectory(parent.resolve("durable-protection"));
+        Files.writeString(collection.resolve("notice.txt"), "disposable authorization record");
+        try (var store = open(collection)) { store.enableVisibility(); }
+        Path witness = collection.resolve(OrganizationManifest.COLLECTION_PROTECTION);
+        check(Files.isRegularFile(witness), "migration writes a root witness outside private metadata");
+
+        // Model opening a valid Phase 9E.5 backup that predates the independent witness.
+        Files.delete(witness);
+        rejects(IOException.class, () -> { try (var unused = new DocumentStore(collection)) {} },
+                "an intact Phase 9E.5 backup still refuses legacy open");
+        try (var store = open(collection)) {
+            check(Files.isRegularFile(witness) && store.getSearchEngine().snapshot().reader().find("notice.txt") != null,
+                    "authenticated startup adds the witness to a verified Phase 9E.5 store");
+        }
+        Path metadata = collection.resolve(".iit-store");
+        Path retained = Files.move(metadata, parent.resolve("retained-protection-metadata"));
+        rejects(IOException.class, () -> { try (var unused = new DocumentStore(collection)) {} },
+                "lost private directory does not convert protected originals into a legacy collection");
+        rejects(IOException.class, () -> { try (var unused = open(collection)) {} },
+                "authenticated setup also fails closed when the witnessed directory is missing");
+        rejects(IOException.class, () -> new SearchEngine().buildIndex(collection.toString()),
+                "unmanaged scanning refuses the witnessed collection without its directory");
+        check(Files.notExists(metadata) && Files.readString(collection.resolve("notice.txt")).equals("disposable authorization record"),
+                "refusal does not create replacement metadata or change originals");
+        Files.move(retained, metadata);
+        Files.write(witness, new byte[]{0});
+        rejects(IOException.class, () -> { try (var unused = open(collection)) {} }, "damaged witness fails closed");
+        Files.write(witness, OrganizationManifest.VISIBILITY_MARKER);
+        try (var store = open(collection)) {
+            check(store.getSearchEngine().snapshot().reader().find("notice.txt") != null,
+                    "verified matching files restore the protected view");
         }
     }
 

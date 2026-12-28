@@ -107,6 +107,17 @@ public final class HttpsAuthorizationTests {
             check(finish(readinessDowngrade) == 0 && Files.readString(log).contains("Protected legacy launch refused"),
                     "verified TLS in readiness-only mode does not authorize a migrated collection");
             free(new InetSocketAddress(bind, port), "refused readiness-only deployment never binds HTTPS");
+            Path privateDirectory = originals.resolve(".iit-store");
+            Path retainedDirectory = Files.move(privateDirectory, installation.resolve("retained-private-fixture"));
+            try {
+                Process lostMetadata = child(installation, log, legacy, "protected-refusal");
+                check(finish(lostMetadata) == 0 && Files.readString(log).contains("Protected legacy launch refused"),
+                        "losing the private directory does not allow a witnessed collection to reopen through HTTP");
+                check(Files.notExists(privateDirectory), "refused HTTP startup leaves missing metadata untouched");
+                free(new InetSocketAddress("127.0.0.1", 8080), "refused legacy startup leaves its listener closed");
+            } finally {
+                Files.move(retainedDirectory, privateDirectory);
+            }
             Process restarted = child(installation, log, config, "serve");
             try {
                 await(restarted, log, "Authenticated fixture ready");
@@ -121,6 +132,7 @@ public final class HttpsAuthorizationTests {
             free(new InetSocketAddress(bind, port), "restarted HTTPS listener releases its port");
             check(Files.readString(originals.resolve("fixture.txt")).equals(FIXTURE_TEXT),
                     "original fixture survives tests");
+            admissionBoundary(root, bind, trust, new HttpsTransportTests.Credentials(store, pass));
             System.out.println("HTTPS authorization tests passed: " + passed);
         } finally {
             try (var paths = Files.walk(root)) {
@@ -231,6 +243,165 @@ public final class HttpsAuthorizationTests {
                 "another administrator session cannot use the review capability");
         check(c.send("DELETE", "/admin/bijoy/discovery", admin, proof, c.origin() + FORM, cancel).status() == 200,
                 "owning administrator session can release the review");
+        endpointMatrix(c, admin, proof, reader, readerProof);
+    }
+
+    private static void endpointMatrix(Client c, String admin, String adminCsrf, String reader, String readerCsrf)
+            throws IOException {
+        for (String path : List.of("/", "/auth.js", "/styles.css", "/ready")) {
+            check(c.get(path, "").status() == 200 && c.get(path, reader).status() == 200
+                    && c.get(path, admin).status() == 200, "public GET matrix " + path);
+        }
+        for (String token : List.of("", reader, admin)) {
+            Challenge challenge = c.challenge();
+            check(c.login(challenge, "unassigned-fixture", "disposable non-matching phrase", token, challenge.csrf())
+                    .status() == 401, "public challenge and generic login behavior with each session state");
+        }
+        for (String path : List.of("/session", "/search.html", "/reader.html?name=fixture.txt", "/app.js",
+                "/reader.js", "/highlight.js", "/document-ui.js", "/search?q=fixture", "/categories",
+                "/document/text?name=fixture.txt", "/document/view?name=fixture.txt", "/document/download?name=fixture.txt")) {
+            check(c.get(path, "").status() == 401 && c.get(path, reader).status() == 200
+                    && c.get(path, admin).status() == 200, "session GET matrix " + path);
+        }
+        for (String path : List.of("/admin.html", "/admin.js", "/admin.css", "/admin/documents?organization=1",
+                "/admin/accounts?username=fixture-reader")) {
+            check(c.get(path, "").status() == 401 && c.get(path, reader).status() == 403
+                    && c.get(path, admin).status() == 200, "administrator GET matrix " + path);
+        }
+        for (String rule : List.of("POST /admin/documents", "PUT /admin/documents", "DELETE /admin/documents",
+                "POST /admin/organization", "POST /admin/accounts", "POST /admin/bijoy/reservation",
+                "POST /admin/bijoy/discover", "POST /admin/bijoy/preview", "POST /admin/bijoy/commit",
+                "DELETE /admin/bijoy/discovery", "DELETE /admin/bijoy/session")) {
+            String[] route = rule.split(" ", 2);
+            String headers = c.origin() + FORM;
+            String invalid = "unrecognized=fixture";
+            check(c.send(route[0], route[1], "", "", headers, invalid).status() == 401
+                    && c.send(route[0], route[1], reader, readerCsrf, headers, invalid).status() == 403
+                    && c.send(route[0], route[1], admin, adminCsrf, headers, invalid).status() == 400,
+                    "administrator mutation matrix reaches input checks only for the administrator " + rule);
+        }
+        for (String path : List.of("/search/", "/%73earch", "/document/%74ext", "/admin/documents/", "/admin//accounts",
+                "/admin/./accounts", "/health")) {
+            check(c.get(path, "").status() == 404 && c.get(path, reader).status() == 404
+                    && c.get(path, admin).status() == 404, "unregistered route spelling remains closed " + path);
+        }
+        check(c.send("HEAD", "/session", reader, "", "", null).status() == 405,
+                "unsupported read method does not return authenticated session data");
+        check(c.send("OPTIONS", "/admin/accounts", admin, adminCsrf, c.origin(), null).status() == 405,
+                "unexpected administrative method is not registered");
+        check(c.send("POST", "/logout", "", "", c.origin(), null).status() == 401,
+                "anonymous client cannot log out an account");
+        check(c.post("/logout", reader, readerCsrf, null).status() == 200 && c.get("/session", reader).status() == 401,
+                "reader logout revokes the active session");
+        check(c.post("/logout", admin, adminCsrf, null).status() == 200 && c.get("/session", admin).status() == 401,
+                "administrator logout revokes the active session");
+    }
+
+    private static void admissionBoundary(Path root, String bind, SSLContext trust, HttpsTransportTests.Credentials credentials)
+            throws Exception {
+        Path installation = Files.createDirectory(root.resolve("admission"));
+        AccountFixture.initialize(installation, ADMIN_PASSWORD.toCharArray());
+        Path corpus = Files.createDirectory(installation.resolve("collection"));
+        Files.writeString(corpus.resolve("notice.txt"), FIXTURE_TEXT);
+        int port = HttpsTransportTests.freePort(bind);
+        var settings = new HashMap<>(HttpsTransportTests.configuration(bind, port, bind, credentials));
+        settings.put("IIT_HTTPS_AUTH", "enabled");
+        var transport = HttpsTransport.configure(settings);
+        var clock = Clock.systemUTC();
+        var accountStore = auth.AccountStore.open(installation);
+        var sessions = new SessionService(accountStore, clock, SessionService.Policy.DEFAULT);
+        var passwords = new auth.PasswordHasher();
+        var authService = new auth.AuthenticationService(sessions, passwords, clock,
+                auth.AuthenticationService.AttemptPolicy.DEFAULT);
+        var management = new auth.AccountManagementService(sessions, passwords);
+        String admin = authService.login("fixture-admin", ADMIN_PASSWORD.toCharArray()).orElseThrow();
+        var readerAccount = management.createReader(admin, "boundary-reader", READER_PASSWORD.toCharArray());
+        String reader = authService.login("boundary-reader", READER_PASSWORD.toCharArray()).orElseThrow();
+        try (var store = DocumentStore.openAuthenticated(corpus, false, null, null);
+             var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            store.enableVisibility();
+            var stage = new AtomicReference<AdmissionPause>();
+            var router = new AuthorizationHttp(transport, authService, sessions, management, clock, store,
+                    (exchange, view, readerView, guard) -> {
+                        var pause = stage.getAndSet(null);
+                        var item = view.find("notice.txt");
+                        if (pause != null && !pause.afterAdmission()) { pause.hold(); }
+                        if (!guard.allowed()) { return; }
+                        if (pause != null && pause.afterAdmission()) { pause.hold(); }
+                        if (item == null) { SearchServer.sendJson(exchange, 404, "{\"error\":\"Document not found.\"}"); }
+                        else { SearchServer.sendBytes(exchange, item.copyOriginalBytes(), "text/plain"); }
+                    }, null);
+            var listener = SearchServer.Listener.prepare(transport.prepare(() -> true, router));
+            try {
+                listener.start(transport.socket());
+                var client = new Client(trust, bind, port);
+                String url = "/document/text?name=notice.txt";
+                var awaiting = new AdmissionPause(false);
+                stage.set(awaiting);
+                var before = pool.submit(() -> client.get(url, reader));
+                try {
+                    awaiting.await();
+                    store.setVisibility("notice.txt", DocumentOrganization.Visibility.ADMIN_ONLY);
+                } finally {
+                    awaiting.resume().countDown();
+                }
+                var rejected = before.get(10, TimeUnit.SECONDS);
+                check(rejected.status() == 409 && !rejected.body().contains(FIXTURE_TEXT),
+                        "revoked captured generation cannot disclose bytes before admission");
+                check(client.get(url, reader).status() == 404, "next request sees the authorized view");
+
+                store.setVisibility("notice.txt", DocumentOrganization.Visibility.READER_VISIBLE);
+                var admitted = new AdmissionPause(true);
+                stage.set(admitted);
+                var alreadyAuthorized = pool.submit(() -> client.get(url, reader));
+                try {
+                    admitted.await();
+                    store.setVisibility("notice.txt", DocumentOrganization.Visibility.ADMIN_ONLY);
+                } finally {
+                    admitted.resume().countDown();
+                }
+                var completed = alreadyAuthorized.get(10, TimeUnit.SECONDS);
+                check(completed.status() == 200 && completed.body().equals(FIXTURE_TEXT),
+                        "a response admitted before revocation may finish coherently");
+                check(client.get(url, reader).status() == 404, "prior admission does not extend to later requests");
+
+                store.setVisibility("notice.txt", DocumentOrganization.Visibility.READER_VISIBLE);
+                var disabling = new AdmissionPause(false);
+                stage.set(disabling);
+                var oldSession = pool.submit(() -> client.get(url, reader));
+                try {
+                    disabling.await();
+                    management.setEnabled(admin, readerAccount, false);
+                } finally {
+                    disabling.resume().countDown();
+                }
+                check(oldSession.get(10, TimeUnit.SECONDS).status() == 401,
+                        "account disablement between capture and admission revokes the pending response");
+            } finally {
+                listener.stop();
+                listener.awaitTermination();
+            }
+        }
+        free(transport.socket(), "admission fixture releases its temporary HTTPS listener");
+    }
+
+    private record AdmissionPause(boolean afterAdmission, java.util.concurrent.CountDownLatch entered,
+                                  java.util.concurrent.CountDownLatch resume) {
+        AdmissionPause(boolean afterAdmission) {
+            this(afterAdmission, new java.util.concurrent.CountDownLatch(1), new java.util.concurrent.CountDownLatch(1));
+        }
+        void await() throws InterruptedException {
+            if (!entered.await(5, TimeUnit.SECONDS)) { throw new AssertionError("Admission checkpoint was not reached"); }
+        }
+        void hold() throws IOException {
+            entered.countDown();
+            try {
+                if (!resume.await(5, TimeUnit.SECONDS)) { throw new IOException("Admission fixture timed out"); }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Admission fixture interrupted", interrupted);
+            }
+        }
     }
 
     private static void boundary(Client c) throws Exception {

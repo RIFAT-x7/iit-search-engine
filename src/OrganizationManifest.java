@@ -16,6 +16,7 @@ final class OrganizationManifest {
     static final String STAGED = "organization-next";
     static final String INTEGRITY_STAGED = "organization-integrity-next";
     static final String VISIBILITY_REQUIRED = "visibility-required";
+    static final String COLLECTION_PROTECTION = ".iit-visibility-required";
     static final byte[] VISIBILITY_MARKER = {'I', 'I', 'T', 'V', 1};
     static final byte[] INITIALIZATION_V1 = {'I', 'I', 'T', 'O', 1};
     static final int MAX_MARKER_BYTES = 140;

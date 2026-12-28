@@ -24,6 +24,7 @@ function model({ page = true, identity = null } = {}) {
         addEventListener(type, listener) { this.listeners[type] = listener; }
     }]));
     const document = {
+        body: { hidden: false },
         hidden: false, events: {},
         getElementById(id) { return page ? elements[id] : null; },
         addEventListener(type, listener) { this.events[type] = listener; }
@@ -32,9 +33,11 @@ function model({ page = true, identity = null } = {}) {
     let allowLogin = true;
     const calls = [];
     const redirects = [];
+    const events = {};
+    let reloads = 0;
     const window = {
-        addEventListener() {},
-        location: { replace(path) { redirects.push(path); } }
+        addEventListener(type, listener) { events[type] = listener; },
+        location: { replace(path) { redirects.push(path); }, reload() { reloads++; } }
     };
     vm.runInNewContext(script, {
         document, window, Headers, URLSearchParams, fetch: async (path, options) => {
@@ -61,7 +64,8 @@ function model({ page = true, identity = null } = {}) {
         get localStorage() { throw new Error("Unexpected localStorage access"); }
     });
     return {
-        elements, document, window, calls, redirects,
+        elements, document, window, calls, redirects, events,
+        reloads: () => reloads,
         rejectLogin() { allowLogin = false; },
         expire() { user = null; }
     };
@@ -115,6 +119,13 @@ async function run() {
         && !reader.elements["signin-form"].hidden, "revisited sign-in page detects expiry");
 
     const protectedPage = model({ page: false, identity: { username: "fixture-admin", role: "ADMINISTRATOR" } });
+    protectedPage.events.pageshow({ persisted: false });
+    check(!protectedPage.document.body.hidden && protectedPage.reloads() === 0, "fresh protected load stays visible");
+    protectedPage.events.pagehide({});
+    check(protectedPage.document.body.hidden, "protected page is concealed before entering history");
+    protectedPage.events.pageshow({ persisted: true });
+    check(protectedPage.document.body.hidden && protectedPage.reloads() === 1,
+        "restored protected DOM stays hidden until a fresh authorized request");
     const request = protectedPage.window.IitAuth.request;
     await request("/admin/documents?name=fixture.txt", { method: "DELETE", headers: { Authorization: "Bearer fixture" } });
     const mutation = protectedPage.calls.at(-1);
@@ -141,6 +152,9 @@ async function run() {
     check(create.path === "/admin/accounts" && create.method === "POST" && create.headers.get("X-IIT-CSRF") === csrf
         && new URLSearchParams(create.body).get("password") === fixturePassword && management["managed-password"].value === "",
         "account provisioning sends the password in the protected body and clears the field");
+    manager.events.pagehide({});
+    manager.events.pageshow({ persisted: true });
+    check(manager.document.body.hidden && manager.reloads() === 1, "restored account controls are also concealed");
     console.log("Authentication browser: total passed: " + passed + "; total failed: 0");
 }
 

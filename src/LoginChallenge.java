@@ -1,5 +1,6 @@
 import auth.SessionService;
 
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -14,11 +15,12 @@ import java.util.Map;
 final class LoginChallenge {
     static final long SECONDS = 120;
     private static final int MAX_PENDING = 512;
+    static final int MAX_PER_PEER = 16;
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
     record Issued(String cookie, String csrf) {
         @Override public String toString() { return "LoginChallenge.Issued"; }
     }
-    private record Pending(String csrf, Instant expiry) {}
+    private record Pending(InetAddress peer, String csrf, Instant expiry) {}
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Pending> pending = new HashMap<>();
@@ -26,22 +28,28 @@ final class LoginChallenge {
 
     LoginChallenge(Clock clock) { this.clock = clock; }
 
-    synchronized Issued issue(String replacedCookie) {
+    synchronized Issued issue(InetAddress peer, String replacedCookie) {
         Instant now = now();
         pending.values().removeIf(item -> !now.isBefore(item.expiry()));
-        if (replacedCookie != null) { pending.remove(digest(replacedCookie)); }
-        if (pending.size() >= MAX_PENDING) { return null; }
+        if (replacedCookie != null) {
+            pending.computeIfPresent(digest(replacedCookie), (key, entry) -> entry.peer().equals(peer) ? null : entry);
+        }
+        if (pending.size() >= MAX_PENDING
+                || pending.values().stream().filter(entry -> entry.peer().equals(peer)).count() >= MAX_PER_PEER) {
+            return null;
+        }
         String cookie = token();
         String csrf = token();
-        pending.put(digest(cookie), new Pending(csrf, now.plusSeconds(SECONDS)));
+        pending.put(digest(cookie), new Pending(peer, csrf, now.plusSeconds(SECONDS)));
         return new Issued(cookie, csrf);
     }
 
-    synchronized boolean consume(String cookie, String csrf) {
+    synchronized boolean consume(InetAddress peer, String cookie, String csrf) {
         if (cookie == null) { return false; }
         String key = digest(cookie);
         Pending entry = pending.get(key);
-        if (entry == null || !now().isBefore(entry.expiry()) || !SessionService.matchesCsrf(entry.csrf(), csrf)) {
+        if (entry == null || !entry.peer().equals(peer) || !now().isBefore(entry.expiry())
+                || !SessionService.matchesCsrf(entry.csrf(), csrf)) {
             return false;
         }
         pending.remove(key);

@@ -46,6 +46,20 @@ window.IitAuth = (() => {
         return response;
     }
 
+    function conceal() {
+        document.body.hidden = true;
+    }
+
+    // History can restore a document without contacting the server, even when network responses use no-store.
+    window.addEventListener("pagehide", conceal);
+    window.addEventListener("pageshow", event => {
+        if (event.persisted) {
+            conceal();
+            csrf = null;
+            window.location.reload();
+        }
+    });
+
     const form = document.getElementById("signin-form");
     if (!form) { return Object.freeze({ request }); }
     const username = document.getElementById("account-username");
@@ -178,7 +192,6 @@ window.IitAuth = (() => {
     }
 
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { void refresh(); } });
-    window.addEventListener("pageshow", event => { if (event.persisted) { void refresh(); } });
     void refresh();
     return Object.freeze({ request });
 })();

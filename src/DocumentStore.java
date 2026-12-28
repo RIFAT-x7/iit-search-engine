@@ -74,6 +74,7 @@ public final class DocumentStore implements AutoCloseable {
     private FileChannel lockChannel;
     private boolean organizationInitialized;
     private boolean visibilityRequired;
+    private boolean rootProtectionInitialized;
     private FileLock collectionLock;
     private Object lockKey;
     private Map<String, ManagedBijoyMetadata.Selection> publishedSettings = Map.of();
@@ -200,6 +201,15 @@ public final class DocumentStore implements AutoCloseable {
         checkDirectories(root);
         rootKey = attributes(root).fileKey();
         work = root.resolve(WORK_DIRECTORY);
+        Path rootProtection = root.resolve(OrganizationManifest.COLLECTION_PROTECTION);
+        if (!Files.notExists(rootProtection, LinkOption.NOFOLLOW_LINKS)) {
+            if (!authenticatedDeployment || Files.notExists(work, LinkOption.NOFOLLOW_LINKS)
+                    || !matchesProtection(rootProtection)) {
+                throw new OrganizationManifest.RecoveryException(
+                        new IOException("Collection protection requires authenticated HTTPS and its private store."));
+            }
+            rootProtectionInitialized = true;
+        }
         // Reject unsuitable legacy collections before creating private bookkeeping.
         SearchEngine.EngineState legacyInitial = null;
         if (!Files.exists(work, LinkOption.NOFOLLOW_LINKS)) {
@@ -232,6 +242,9 @@ public final class DocumentStore implements AutoCloseable {
     public SearchEngine getSearchEngine() { return engine; }
 
     static void requireUnprotectedIndexPath(Path collection) throws IOException {
+        if (!Files.notExists(collection.resolve(OrganizationManifest.COLLECTION_PROTECTION), LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Protected collections require authenticated HTTPS.");
+        }
         Path work = collection.resolve(WORK_DIRECTORY);
         if (Files.notExists(work, LinkOption.NOFOLLOW_LINKS)) { return; }
         checkDirectories(work);
@@ -666,6 +679,12 @@ public final class DocumentStore implements AutoCloseable {
                     checkDirectories(path);
                     continue;
                 }
+                if (name.equals(OrganizationManifest.COLLECTION_PROTECTION)) {
+                    if (!authenticatedDeployment || !matchesProtection(path)) {
+                        throw new IOException("Invalid collection protection marker.");
+                    }
+                    continue;
+                }
                 try { validateFilename(name); }
                 catch (IllegalArgumentException invalid) {
                     throw new IOException("Managed collection contains an invalid filename.", invalid);
@@ -985,8 +1004,11 @@ public final class DocumentStore implements AutoCloseable {
         try {
             Path protection = work.resolve(OrganizationManifest.VISIBILITY_REQUIRED);
             boolean protectedCollection = !Files.notExists(protection, LinkOption.NOFOLLOW_LINKS);
-            if ((protectedCollection && (!authenticatedDeployment || !Arrays.equals(OrganizationManifest.VISIBILITY_MARKER,
-                    readFile(protection, OrganizationManifest.VISIBILITY_MARKER.length))))
+            Path witness = root.resolve(OrganizationManifest.COLLECTION_PROTECTION);
+            boolean protectedRoot = !Files.notExists(witness, LinkOption.NOFOLLOW_LINKS);
+            if ((protectedCollection && (!authenticatedDeployment || !matchesProtection(protection)))
+                    || (protectedRoot && (!protectedCollection || !matchesProtection(witness)))
+                    || (rootProtectionInitialized && !protectedRoot)
                     || (visibilityRequired && !protectedCollection)) {
                 throw new IOException("Protected collection requires authenticated HTTPS and intact visibility metadata.");
             }
@@ -1015,11 +1037,22 @@ public final class DocumentStore implements AutoCloseable {
                 throw new IOException("Visibility marker and organization version do not match.");
             }
             visibilityRequired = protectedCollection;
+            rootProtectionInitialized = protectedRoot;
             organizationInitialized = initialized;
             return new OrganizationFiles(state, digest, verified);
         } catch (IOException damaged) {
             throw new OrganizationManifest.RecoveryException(damaged);
         }
+    }
+
+    private static boolean matchesProtection(Path path) throws IOException {
+        return Arrays.equals(OrganizationManifest.VISIBILITY_MARKER,
+                readFile(path, OrganizationManifest.VISIBILITY_MARKER.length));
+    }
+
+    private void writeRootProtection() throws IOException {
+        stage(root.resolve(OrganizationManifest.COLLECTION_PROTECTION), OrganizationManifest.VISIBILITY_MARKER);
+        rootProtectionInitialized = true;
     }
 
     private void persistOrganization(OrganizationManifest.State state) throws IOException {
@@ -1047,6 +1080,7 @@ public final class DocumentStore implements AutoCloseable {
         try {
             if (migrating) {
                 visibilityRequired = true;
+                writeRootProtection();
                 stage(work.resolve(OrganizationManifest.VISIBILITY_REQUIRED), OrganizationManifest.VISIBILITY_MARKER);
                 afterMove.beforeVisibilityCommit();
             }
@@ -1163,6 +1197,8 @@ public final class DocumentStore implements AutoCloseable {
         if (!files.verified() && files.digest() != null) {
             publishOrganizationIntegrity(new OrganizationManifest.Integrity(files.digest(), null));
         }
+        // Upgrade a verified Phase 9E.5 store before making its generation available.
+        if (candidate.organization().visibilityEnabled() && !rootProtectionInitialized) { writeRootProtection(); }
         publishedSettings = settings;
         engine.publish(candidate);
     }

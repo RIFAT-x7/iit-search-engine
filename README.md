@@ -36,7 +36,10 @@ For authenticated HTTPS, bootstrap the account database, set
 refuses `--managed-lan` and runs only the HTTPS listener. After making the
 documented backups, use **Enable reader access** in the Manager to publish
 the existing documents. New uploads start as administrators only. Protected
-collections require authenticated HTTPS. [Deployment and recovery](docs/PHASE_9E_AUTH_FOUNDATION.md#phase-9e5-visibility-and-reader-access)
+collections require authenticated HTTPS. With the server stopped, back up the
+whole collection, including `.iit-visibility-required` and `.iit-store`.
+Keep matching account state and externally provisioned TLS material in restricted
+backups. [Deployment and recovery](docs/PHASE_9E_AUTH_FOUNDATION.md) · [Phase 9E.6 security acceptance](docs/PHASE_9E_SECURITY_ACCEPTANCE.md)
 
 The current browser and HTTP JSON API support ranked keyword search with optional
 optimized Top-K selection, exact phrase retrieval, explicit Boolean AND/OR,

@@ -213,7 +213,7 @@ final class AuthorizationHttp implements HttpHandler {
             error(exchange, 403, "Request forbidden.");
             return;
         }
-        var issued = challenges.issue(cookie(exchange, LOGIN_COOKIE));
+        var issued = challenges.issue(exchange.getRemoteAddress().getAddress(), cookie(exchange, LOGIN_COOKIE));
         if (issued == null) {
             error(exchange, 503, "Authentication unavailable.");
             return;
@@ -223,7 +223,7 @@ final class AuthorizationHttp implements HttpHandler {
     }
 
     private void login(HttpExchange exchange, String previous, String csrf) throws IOException {
-        if (!challenges.consume(cookie(exchange, LOGIN_COOKIE), csrf)) {
+        if (!challenges.consume(exchange.getRemoteAddress().getAddress(), cookie(exchange, LOGIN_COOKIE), csrf)) {
             error(exchange, 403, "Request forbidden.");
             return;
         }
