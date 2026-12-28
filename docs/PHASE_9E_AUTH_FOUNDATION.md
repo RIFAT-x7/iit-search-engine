@@ -129,6 +129,44 @@ The integration review found no critical issue in the account and TLS foundation
 
 The focused suites passed 132 authentication foundation checks, 89 HTTPS transport checks, 140 HTTPS authorization checks and 17 browser model checks. The final full offline regression exited 0 in 179.60 seconds with 1,625 passes, zero failures, and three known Windows symlink privilege skips. This retains all 1,468 Phase 9E.3 checks, including 31 legacy LAN checks. The before and after collection snapshots matched across 46 entries. Port 8080 was free, the owned test JVMs had exited, and the current fixture directories were cleaned. The two fresh LAN runner fixtures were removed after identifying their ownership. Historical fixtures were preserved. Browser coverage is automated model coverage. Physical multi-device acceptance remains pending.
 
-## Phase 9E.5 handoff
+## Phase 9E.5 visibility and reader access
 
-Define safe migration defaults for document visibility before allowing reader collection access. Build the reader retrieval view from authorized documents, then enforce the same visibility on categories, snippets, matched terms, metadata, document links, and original downloads. Test all six search modes and direct access with both roles after a visibility change and a restart. Physical multi-device acceptance remains pending in Phase 10B.
+Stop the server and make a complete backup of the original files and the private `.iit-store` directory. Keep a matching account backup separately. Restart in authenticated HTTPS mode. In the Document Manager, choose **Enable reader access** and confirm publication of every document currently in the collection. Before confirmation readers can view their session identity. After confirmation they can search and open the allowed documents. Inspect the existing collection before confirming publication.
+
+The manager displays each document's visibility and offers **Publish visibility** for the selected document. Newly uploaded documents and committed Bijoy uploads start as **Administrators only**. Replacing or renaming a document preserves its existing visibility. Deletion clears the grant, so reusing the filename does not republish it. The sign-in page offers administrators account lookup, reader creation, enable and disable, password reset, and role changes through the existing API.
+
+### Migration and offline recovery
+
+Version 4 appends a bounded, sparse list of reader grants before the relocation journal. Versions 1–3 retain their historical interpretation until explicit migration. Missing grants are private. The `.iit-store/visibility-required` marker is written and forced before the atomic manifest replacement. Startup verifies it separately from the manifest digest. A marker with an old or missing manifest, a version 4 manifest without the marker, or an invalid or dangling grant stops the store from opening. An interruption at this boundary requires recovery from a verified complete backup. The existing relocation and integrity journals still select the committed side of an interrupted document move.
+
+Protected collections refuse managed legacy HTTP, readiness-only TLS, and unmanaged scanning. To roll back, stop the process, preserve the affected files for diagnosis, and restore both originals and the matching full pre-migration private directory. A manifest-only downgrade is refused while the marker remains. Older executables or tools that read raw originals may bypass application authorization. Keep protected originals and backups under the installation operator's filesystem permissions and avoid using older executables with them. [Visibility and downgrade policy](adr/0008-document-visibility-and-retrieval.md)
+
+### Authorized retrieval and endpoint policy
+
+The exact Phase 9E.4 endpoint list above still applies, with the following changes. The authenticated listener still excludes both plain HTTP listeners. Administrator controls, including inventory, organization, account management and the six Bijoy operation routes, retain their original methods and role checks. The two new visibility actions use the existing `POST /admin/organization` route and require its administrator session, Origin and CSRF checks. Unregistered routes still return 404.
+
+| Endpoints | Phase 9E.5 access and disclosure |
+| --- | --- |
+| `GET /`, `/auth.js`, `/styles.css`, `/ready` | Public sign-in assets and readiness |
+| `POST /login/challenge`, `POST /login` | Same-origin entry with the existing challenge and rate limits |
+| `GET /session`, `POST /logout` | Either authenticated role. Session discovery also reports whether collection navigation is available |
+| `GET /search.html`, `/reader.html`, `/app.js`, `/reader.js`, `/highlight.js`, `/document-ui.js` | Administrator, or reader after explicit migration |
+| `GET /search`, `/categories` | Administrator sees the complete view. A migrated reader searches only authorized documents and sees counts for categories represented in that view |
+| `GET /document/text`, `/document/view`, `/document/download` | The selected view must contain the exact filename. Hidden and unknown names both return the same 404 |
+| `GET /admin.html`, `/admin.js`, `/admin.css` and all established `/admin/*` API routes | Administrator only. Includes complete inventory, tags, statistics, visibility, reviews and account changes |
+
+Both views are published by the same atomic in-memory generation swap. The reader candidate indexes only permitted canonical content. It builds independent vocabulary, keyword and positional postings, scores, expansion and work counters. Complete and reader views share immutable document payloads. Changes limited to hidden documents reuse the reader view. Queries, category responses and document bytes are prepared against one captured view. The server rechecks the role, account revision and current view immediately before response admission. A superseded read is refused and can be retried. An already admitted response can finish. This is content and retrieval isolation. Host timing and resource contention remain shared.
+
+An HTTPS Bijoy discovery and its resulting review belong to the session that reserved them. A different administrator session cannot use the review ID. After revocation, further requests from the former session are denied. Its abandoned review releases the existing bounded slot on expiry.
+
+The existing inline-original route displays TXT. For other admitted formats, readers can use the canonical text view or download the original if the document is reader-visible. Broader inline previews remain in the Phase 10A scope.
+
+### Phase 9E.5 performance and extraction evidence
+
+The focused benchmark used 96 disposable TXT documents and 30,720 token positions. Across seven timed reader builds after warm-up, the median was 18.86 ms and median thread allocation was 8,386,992 bytes. The estimated retained heap was 7,906,380 bytes per reader view, measured from five held views after garbage collection. The observed whole migration took 263.62 ms and a single visibility revocation took 176.14 ms, including disk verification and publication. These are machine- and corpus-specific measurements. They do not predict concurrent deployment performance.
+
+The real Tesseract 5.4.0 check passed six assertions on disposable bilingual image and mixed scanned PDF inputs. It checked default privacy, Bengali phrase retrieval after publication, revocation, shared canonical payloads, and preserved original bytes. The English and Bengali model SHA-256 values matched the Phase 9C record. Genuine DOCX Bijoy discovery and commit also verified that the new original stays administrator-only until publication.
+
+The focused verification included 132 authentication checks, 89 HTTPS transport checks, 196 HTTPS authorization checks, 43 organization checks, 45 visibility checks, 76 Manager browser model checks, 21 authentication browser model checks, and 114 browser client model checks. The managed Bijoy DOCX and temporary review suites also exited successfully. The HTTPS authorization suite retains the Phase 9E.4 reader-denial checks for unmigrated stores and exercises reader access and denial separately after migration.
+
+The full offline regression exited 0 in 196.28 seconds with 1,731 passes, including all 1,625 baseline checks and 31 legacy LAN checks. There were zero failures and three Windows symlink privilege skips. The 220 input and installation-state records matched before and after the run. The SHA-256 of each snapshot file was `f15b932d532c3461b0d23fa54fc101915325e62e5bca1c151a4d878d418e10ee`. Port 8080 was free, the HTTPS suites verified temporary port release, and no owned test process remained. Current disposable fixtures were cleaned. These are automated checks, including browser model coverage. Physical multi-device acceptance remains pending.

@@ -95,13 +95,13 @@ final class AdminDocumentHandler implements HttpHandler {
                 error(exchange, 405, "Method is not allowed.");
                 return;
             }
-            handleAuthorized(exchange);
+            handleAuthorized(exchange, null, () -> true);
         } finally {
             exchange.close();
         }
     }
 
-    void handleAuthorized(HttpExchange exchange) throws IOException {
+    void handleAuthorized(HttpExchange exchange, String reviewOwner, SearchServer.ResponseCheck check) throws IOException {
         String path = exchange.getRequestURI().getRawPath();
         String method = exchange.getRequestMethod();
         if (OrganizationHttp.ROUTE.equals(path)) {
@@ -109,7 +109,7 @@ final class AdminDocumentHandler implements HttpHandler {
             return;
         }
         if (!"/admin/documents".equals(path)) {
-            handleBijoy(exchange, path, method);
+            handleBijoy(exchange, path, method, reviewOwner, check);
             return;
         }
         int responseCode = 200;
@@ -178,12 +178,13 @@ final class AdminDocumentHandler implements HttpHandler {
             return;
         }
         // A disconnected response must not be mistaken for a failed storage transaction.
-        SearchServer.sendJson(exchange, responseCode, response);
+        if (check.allowed()) { SearchServer.sendJson(exchange, responseCode, response); }
     }
 
     void close() throws IOException { bijoy.close(); }
 
-    private void handleBijoy(HttpExchange exchange, String path, String method) throws IOException {
+    private void handleBijoy(HttpExchange exchange, String path, String method, String reviewOwner,
+                             SearchServer.ResponseCheck check) throws IOException {
         boolean discovery = path.equals("/admin/bijoy/discover");
         boolean reservation = path.equals("/admin/bijoy/reservation");
         boolean cancelDiscovery = path.equals("/admin/bijoy/discovery");
@@ -198,7 +199,12 @@ final class AdminDocumentHandler implements HttpHandler {
                 if (exchange.getRequestURI().getRawQuery() != null || exchange.getRequestBody().read() != -1) {
                     throw new IllegalArgumentException();
                 }
-                SearchServer.sendJson(exchange, 200, "{\"operation\":" + SearchServer.jsonString(bijoy.reserveDiscovery()) + "}");
+                String operation = bijoy.reserveDiscovery(reviewOwner);
+                if (check.allowed()) {
+                    SearchServer.sendJson(exchange, 200, "{\"operation\":" + SearchServer.jsonString(operation) + "}");
+                } else {
+                    bijoy.cancelDiscovery(operation);
+                }
                 return;
             }
             if (discovery) {
@@ -220,12 +226,15 @@ final class AdminDocumentHandler implements HttpHandler {
                 checkContentLength(exchange, limit);
                 String operationId = singleHeader(exchange, "X-Bijoy-Operation");
                 if (operationId == null || !operationId.matches("[0-9a-f]{64}")) { throw new IllegalArgumentException(); }
+                if (reviewOwner != null) { bijoy.requireOwner(operationId, reviewOwner); }
                 try {
                     BijoyAdminSession.Discovery result;
                     try (InputStream body = new BoundedBody(exchange.getRequestBody(), limit)) {
                         result = bijoy.discover(operationId, name, operation.equals("replace"), body);
                     }
-                    SearchServer.sendBytes(exchange, discoveryBytes(result), "application/json; charset=utf-8");
+                    byte[] response = discoveryBytes(result);
+                    if (check.allowed()) { SearchServer.sendBytes(exchange, response, "application/json; charset=utf-8"); }
+                    else { bijoy.cancelDiscovery(operationId); }
                 } catch (IOException failure) {
                     // Only release this reservation or its published session, even if a newer review exists.
                     try { bijoy.cancelDiscovery(operationId); }
@@ -260,6 +269,7 @@ final class AdminDocumentHandler implements HttpHandler {
                 else { throw new IllegalArgumentException(); }
             }
             if (id == null) { throw new IllegalArgumentException(); }
+            if (reviewOwner != null) { bijoy.requireOwner(id, reviewOwner); }
             if (cancel) {
                 if (!selected.isEmpty()) { throw new IllegalArgumentException(); }
                 if (cancelDiscovery) { bijoy.cancelDiscovery(id); }
@@ -269,7 +279,8 @@ final class AdminDocumentHandler implements HttpHandler {
                 String text = bijoy.previewCanonical(id, selected);
                 String json = "{\"previewId\":\"" + java.util.UUID.randomUUID()
                         + "\",\"complete\":true,\"text\":" + SearchServer.jsonString(text) + "}";
-                SearchServer.sendBytes(exchange, checkedPreviewBytes(json), "application/json; charset=utf-8");
+                byte[] response = checkedPreviewBytes(json);
+                if (check.allowed()) { SearchServer.sendBytes(exchange, response, "application/json; charset=utf-8"); }
             } else if (preview) {
                 var groups = bijoy.preview(id, selected);
                 var rows = new java.util.ArrayList<String>();
@@ -278,8 +289,10 @@ final class AdminDocumentHandler implements HttpHandler {
                             + ",\"converted\":" + SearchServer.jsonString(group.converted()) + "}");
                 }
                 String json = "{\"groups\":[" + String.join(",", rows) + "]}";
-                SearchServer.sendBytes(exchange, checkedPreviewBytes(json), "application/json; charset=utf-8");
+                byte[] response = checkedPreviewBytes(json);
+                if (check.allowed()) { SearchServer.sendBytes(exchange, response, "application/json; charset=utf-8"); }
             } else {
+                if (!check.allowed()) { return; }
                 bijoy.commit(id, selected);
                 SearchServer.sendJson(exchange, 200, "{\"status\":\"committed\"}");
             }

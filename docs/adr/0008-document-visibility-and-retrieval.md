@@ -1,0 +1,11 @@
+# ADR 0008 — Document visibility and isolated retrieval
+
+**Status** Implemented for Phase 9E.5. Physical multi-device acceptance remains pending.
+
+Use a version 4 organization manifest with a bounded set of explicitly reader-visible filenames. An absent grant means administrator-only. Migration is an authenticated administrator operation that identifies every current document as reader-visible. New originals, including committed Bijoy uploads, start administrator-only. Replacements reuse the grant and the existing relocation journal carries grants across rename and deletion. Duplicate or dangling grants, invalid metadata, and integrity mismatches stop startup.
+
+Use the existing forced staging file, digest record, and atomic replacement protocol. Before the first version 4 manifest becomes active, force a separate protection marker in the private store. A marker or version mismatch requires offline recovery. Legacy listeners and unmanaged scanning refuse protected collections. Restore an intact pre-migration backup for an intentional rollback. Treat older executables as unsafe for protected originals. [Manifest format](0001-managed-organization-manifest.md) · [Relocation recovery](0002-managed-relocation-journal.md)
+
+Publish the complete and reader-only immutable views together. The reader view builds its own dictionary, positional postings, document frequencies, and work counters from the authorized canonical payloads. Share original bytes, canonical text, and token lists internally. Reuse the previous reader view when the allowed payloads and reader category metadata are unchanged.
+
+The authenticated router selects a view before searching or resolving a document. Recheck the account and current view at the response admission point. A revoked or superseded request checked after the transition cannot disclose its old result. Responses admitted before the transition may finish. Reader category metadata includes only categories represented by accessible documents. Existing administrator routes remain role- and CSRF-protected. Temporary Bijoy reviews are bound to the authenticated session that reserved them. [Authorization guidance](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)

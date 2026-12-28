@@ -50,6 +50,10 @@ final class IndexedContent {
         return new IndexedContent(next, this);
     }
 
+    boolean sharesPayload(IndexedContent other) {
+        return other != null && originalBytes == other.originalBytes;
+    }
+
     boolean matchesOriginal(InputStream input, byte[] buffer) throws IOException {
         for (int offset = 0; offset < originalBytes.length;) {
             int count = Math.min(buffer.length, originalBytes.length - offset);

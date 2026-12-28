@@ -53,6 +53,8 @@ window.IitAuth = (() => {
     const status = document.getElementById("auth-status");
     const session = document.getElementById("account-session");
     const navigation = document.getElementById("administrator-navigation");
+    const readerNavigation = document.getElementById("reader-navigation");
+    const management = document.getElementById("account-management");
     const identityText = document.getElementById("session-identity");
     const signout = document.getElementById("signout");
     let busy = false;
@@ -61,6 +63,15 @@ window.IitAuth = (() => {
         form.hidden = Boolean(identity);
         session.hidden = !identity;
         navigation.hidden = identity?.role !== "ADMINISTRATOR";
+        if (readerNavigation) { readerNavigation.hidden = identity?.role !== "READER" || identity.collectionAvailable !== true; }
+        if (management) {
+            management.hidden = identity?.role !== "ADMINISTRATOR";
+            if (management.hidden) {
+                document.getElementById("account-management-status").textContent = "";
+                document.getElementById("managed-username").value = "";
+                document.getElementById("managed-password").value = "";
+            }
+        }
         identityText.textContent = identity ? identity.username
             + (identity.role === "ADMINISTRATOR" ? " · Administrator" : " · Reader") : "";
         status.textContent = message;
@@ -118,6 +129,53 @@ window.IitAuth = (() => {
             busy = false;
         }
     });
+
+    if (management) {
+        const accountForm = document.getElementById("account-management-form");
+        const action = document.getElementById("account-action");
+        const target = document.getElementById("managed-username");
+        const newPassword = document.getElementById("managed-password");
+        const role = document.getElementById("managed-role");
+        const feedback = document.getElementById("account-management-status");
+        const passwordField = document.getElementById("managed-password-field");
+        const roleField = document.getElementById("managed-role-field");
+        action.addEventListener("change", () => {
+            passwordField.hidden = !["create", "reset"].includes(action.value);
+            newPassword.required = !passwordField.hidden;
+            newPassword.value = "";
+            roleField.hidden = action.value !== "role";
+        });
+        accountForm.addEventListener("submit", async event => {
+            event.preventDefault();
+            if (busy) { return; }
+            busy = true;
+            const body = new URLSearchParams({ username: target.value });
+            try {
+                let response;
+                if (action.value === "inspect") {
+                    response = await request("/admin/accounts?" + body);
+                } else {
+                    body.set("action", action.value);
+                    if (action.value === "role") { body.set("role", role.value); }
+                    if (!passwordField.hidden) { body.set("password", newPassword.value); }
+                    newPassword.value = "";
+                    response = await request("/admin/accounts", { method: "POST", body });
+                }
+                if (!response.ok) {
+                    feedback.textContent = "Account request rejected. Check the account and try again.";
+                    return;
+                }
+                const account = await response.json();
+                feedback.textContent = account.username + " · " + account.role + (account.enabled ? " · Enabled" : " · Disabled");
+            } catch {
+                feedback.textContent = "Unable to confirm the account request.";
+            } finally {
+                newPassword.value = "";
+                body.delete("password");
+                busy = false;
+            }
+        });
+    }
 
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { void refresh(); } });
     window.addEventListener("pageshow", event => { if (event.persisted) { void refresh(); } });

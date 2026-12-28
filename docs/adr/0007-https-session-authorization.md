@@ -4,7 +4,7 @@
 
 Select the protected deployment with `IIT_HTTPS_AUTH=enabled` and a complete verified TLS configuration. Require an initialized account store and a supported managed launch mode. The process opens only the authenticated HTTPS listener. It refuses the legacy LAN mode and leaves loopback HTTP closed. Omitting the flag preserves the separate readiness-only and legacy deployment options. [HTTPS transport decision](0006-isolated-https-readiness.md)
 
-Use one exact path and method registry. Assign public, authenticated, or administrator access before dispatching. Obtain a principal from the session verifier and the current SQLite account revision. Existing document handlers run after the centralized check. Readers can manage their own sign-in session. Collection reads, downloads, inventory and all mutations require an administrator until visibility-aware retrieval is implemented.
+Use one exact path and method registry. Assign access before dispatching and obtain a principal from the session verifier and current SQLite account revision. Phase 9E.4 makes collection routes administrator-only. Phase 9E.5 authorizes reader collection routes against a separate reader view after explicit migration. Inventory and all administrative mutations remain administrator-only. [Document visibility](0008-document-visibility-and-retrieval.md)
 
 Use a host-only `__Host-IITSESSION` cookie with `Secure`, `HttpOnly`, `Path=/`, and `SameSite=Strict`. Successful credential verification issues a fresh token and revokes the previous browser token. Only its verifier is retained. In-memory sessions expire at the idle or absolute deadline, and changes to the account revision revoke earlier sessions.
 

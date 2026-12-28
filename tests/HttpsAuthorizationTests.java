@@ -86,12 +86,39 @@ public final class HttpsAuthorizationTests {
                 await(running, log, "Authenticated fixture ready");
                 boundary(client);
                 loginAndAuthorization(client, running, log);
+                visibility(client, running, log);
             } finally {
                 check(finish(running) == 0 && Files.readString(log).contains("Authenticated fixture stopped"),
                         "authenticated server exits through its normal lifecycle");
             }
             free(new InetSocketAddress(bind, port), "authenticated HTTPS port is released");
             free(new InetSocketAddress("127.0.0.1", 8080), "loopback port remains unused after HTTPS shutdown");
+            var legacy = new HashMap<>(config);
+            legacy.keySet().removeIf(key -> key.startsWith("IIT_HTTPS_"));
+            legacy.put("IIT_SEARCH_ADMIN_TOKEN", UUID.randomUUID().toString());
+            Process downgraded = child(installation, log, legacy, "protected-refusal");
+            check(finish(downgraded) == 0 && Files.readString(log).contains("Protected legacy launch refused"),
+                    "missing HTTPS settings cannot reopen migrated collection with legacy bearer mode");
+            free(new InetSocketAddress("127.0.0.1", 8080), "downgrade attempt did not open loopback HTTP");
+            var readinessOnly = new HashMap<>(config);
+            readinessOnly.remove("IIT_HTTPS_AUTH");
+            readinessOnly.put("IIT_SEARCH_ADMIN_TOKEN", UUID.randomUUID().toString());
+            Process readinessDowngrade = child(installation, log, readinessOnly, "protected-refusal");
+            check(finish(readinessDowngrade) == 0 && Files.readString(log).contains("Protected legacy launch refused"),
+                    "verified TLS in readiness-only mode does not authorize a migrated collection");
+            free(new InetSocketAddress(bind, port), "refused readiness-only deployment never binds HTTPS");
+            Process restarted = child(installation, log, config, "serve");
+            try {
+                await(restarted, log, "Authenticated fixture ready");
+                String reader = checkedCookie(client.login("fixture-reader", NEW_PASSWORD, ""), SESSION, 28800);
+                check(client.get("/document/text?name=fixture.txt", reader).body().equals(FIXTURE_TEXT),
+                        "reader grant persists across actual server restart");
+                check(client.get("/document/download?name=restricted.txt", reader).status() == 404,
+                        "new hidden upload remains private after restart");
+            } finally {
+                check(finish(restarted) == 0, "restarted authenticated server exits");
+            }
+            free(new InetSocketAddress(bind, port), "restarted HTTPS listener releases its port");
             check(Files.readString(originals.resolve("fixture.txt")).equals(FIXTURE_TEXT),
                     "original fixture survives tests");
             System.out.println("HTTPS authorization tests passed: " + passed);
@@ -100,6 +127,110 @@ public final class HttpsAuthorizationTests {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) { Files.delete(path); }
             }
         }
+    }
+
+    private static void visibility(Client c, Process running, Path log) throws Exception {
+        advance(running, log, 61);
+        String admin = checkedCookie(c.login("fixture-admin", ADMIN_PASSWORD, ""), SESSION, 28800);
+        String proof = csrf(c.get("/session", admin));
+        check(c.post("/admin/accounts", admin, proof, "action=enable&username=fixture-reader").status() == 200,
+                "reader enabled for visibility fixtures");
+        String reader = checkedCookie(c.login("fixture-reader", NEW_PASSWORD, ""), SESSION, 28800);
+        String readerProof = csrf(c.get("/session", reader));
+        check(c.get("/session", reader).body().contains("\"collectionAvailable\":false"),
+                "reader navigation unavailable before migration");
+        check(c.post("/admin/organization", admin, proof, "action=enable-visibility&confirm=no").status() == 400,
+                "migration requires explicit confirmation");
+        check(c.post("/admin/organization", reader, readerProof,
+                "action=enable-visibility&confirm=publish-existing").status() == 403, "reader cannot migrate collection");
+        check(c.post("/admin/organization", admin, proof,
+                "action=enable-visibility&confirm=publish-existing").status() == 200, "administrator explicitly enables reader visibility");
+        check(c.get("/session", reader).body().contains("\"collectionAvailable\":true"), "reader sees available navigation after migration");
+        for (String route : List.of("/search.html", "/reader.html?name=fixture.txt", "/app.js", "/reader.js",
+                "/highlight.js", "/document-ui.js", "/categories")) {
+            check(c.get(route, "").status() == 401 && c.get(route, reader).status() == 200
+                    && c.get(route, admin).status() == 200, "authenticated reader surface " + route);
+        }
+        check(c.get("/search.html", reader).body().contains("data-reader-view=\"true\""), "reader HTML has reader navigation role");
+        check(c.get("/document/text?name=fixture.txt", reader).body().equals(FIXTURE_TEXT), "reader can open canonical text");
+        check(c.get("/document/view?name=fixture.txt", reader).body().equals(FIXTURE_TEXT), "reader can view allowed original");
+        check(c.get("/document/download?name=fixture.txt", reader).body().equals(FIXTURE_TEXT), "reader can download allowed original");
+        List<String> queries = List.of("/search?q=fixture&mode=keyword&k=1", "/search?q=protected+fixture&mode=phrase",
+                "/search?q=protected+AND+fixture&mode=boolean", "/search?q=fixtura&mode=fuzzy&k=1",
+                "/search?q=fix&mode=prefix&k=1", "/search?q=ixt&mode=substring&k=1");
+        var before = new ArrayList<String>();
+        for (String query : queries) {
+            var response = c.get(query, reader);
+            check(response.status() == 200 && response.body().contains("fixture.txt"), "reader search succeeds " + query);
+            before.add(response.body());
+        }
+        String categories = c.get("/categories", reader).body();
+        check(categories.contains("\"count\":1"), "public categories include only accessible counts");
+        check(c.send("POST", "/admin/documents?name=restricted.txt", admin, proof,
+                c.origin() + "Content-Type: text/plain\r\n", "fixture protected private marker").status() == 201,
+                "post-migration upload is accepted");
+        check(c.post("/admin/organization", admin, proof,
+                "action=create-category&label=Restricted").status() == 200, "administrator can organize the hidden document");
+        var match = Pattern.compile("\"id\":\"([^\"]+)\",\"name\":\"Restricted\"")
+                .matcher(c.get("/categories", admin).body());
+        if (!match.find()) { throw new AssertionError("Hidden category fixture unavailable"); }
+        String restricted = match.group(1);
+        check(c.post("/admin/organization", admin, proof,
+                "action=assign&name=restricted.txt&category=" + restricted + "&tag=do-not-share").status() == 200,
+                "private categories and tags are present in the complete corpus");
+        check(c.get("/categories", reader).body().equals(categories), "hidden category does not change reader choices or counts");
+        for (int i = 0; i < queries.size(); i++) {
+            check(c.get(queries.get(i), reader).body().equals(before.get(i)),
+                    "private document does not affect reader scores, snippets or matched terms");
+        }
+        for (String endpoint : List.of("text", "view", "download")) {
+            var hidden = c.get("/document/" + endpoint + "?name=restricted.txt", reader);
+            var absent = c.get("/document/" + endpoint + "?name=absent.txt", reader);
+            check(hidden.status() == 404 && absent.status() == 404 && hidden.body().equals(absent.body())
+                    && !hidden.headers().toLowerCase(java.util.Locale.ROOT).contains("content-disposition:"),
+                    "hidden and absent documents are indistinguishable on " + endpoint);
+            check(c.get("/document/" + endpoint + "?name=restricted.txt", admin).status() == 200,
+                    "administrator can read the private original " + endpoint);
+        }
+        var inaccessibleCategory = c.get("/search?q=fixture&category=" + restricted, reader);
+        var nonexistentCategory = c.get("/search?q=fixture&category=absent", reader);
+        check(inaccessibleCategory.status() == 400 && inaccessibleCategory.body().equals(nonexistentCategory.body()),
+                "hidden category ID cannot be distinguished from an unknown category");
+        check(c.get("/admin/documents?organization=1", reader).status() == 403, "reader cannot retrieve administrative metadata");
+        check(c.post("/admin/organization", reader, readerProof,
+                "action=set-visibility&name=restricted.txt&visibility=READER_VISIBLE").status() == 403,
+                "reader cannot publish documents");
+
+        String publish = "action=set-visibility&name=restricted.txt&visibility=";
+        check(c.post("/admin/organization", admin, proof, publish + "READER_VISIBLE").status() == 200
+                && c.get("/document/download?name=restricted.txt", reader).status() == 200,
+                "publication updates direct URLs and the reader view");
+        try (var operations = Executors.newFixedThreadPool(4)) {
+            var inFlight = new ArrayList<java.util.concurrent.Future<Integer>>();
+            for (int i = 0; i < 8; i++) {
+                inFlight.add(operations.submit(() -> c.get("/document/download?name=restricted.txt", reader).status()));
+            }
+            check(c.post("/admin/organization", admin, proof, publish + "ADMIN_ONLY").status() == 200,
+                    "administrator revokes visibility during concurrent reads");
+            for (var operation : inFlight) {
+                if (!List.of(200, 404, 409).contains(operation.get(10, TimeUnit.SECONDS))) {
+                    throw new AssertionError("Unexpected visibility race response");
+                }
+            }
+            check(c.get("/document/download?name=restricted.txt", reader).status() == 404
+                    && c.get("/categories", reader).body().equals(categories),
+                    "requests after revocation observe only the new reader generation");
+        }
+        String alternate = checkedCookie(c.login("fixture-admin", ADMIN_PASSWORD, ""), SESSION, 28800);
+        String otherProof = csrf(c.get("/session", alternate));
+        var reservation = c.post("/admin/bijoy/reservation", admin, proof, null);
+        var id = Pattern.compile("[0-9a-f]{64}").matcher(reservation.body());
+        if (reservation.status() != 200 || !id.find()) { throw new AssertionError("Could not reserve Bijoy review"); }
+        String cancel = "session=" + id.group();
+        check(c.send("DELETE", "/admin/bijoy/discovery", alternate, otherProof, c.origin() + FORM, cancel).status() == 409,
+                "another administrator session cannot use the review capability");
+        check(c.send("DELETE", "/admin/bijoy/discovery", admin, proof, c.origin() + FORM, cancel).status() == 200,
+                "owning administrator session can release the review");
     }
 
     private static void boundary(Client c) throws Exception {
@@ -363,6 +494,12 @@ public final class HttpsAuthorizationTests {
             } catch (IllegalArgumentException refused) {
                 if (!refused.getMessage().contains("without legacy LAN HTTP")) { throw refused; }
                 System.out.println("Legacy LAN refused");
+            }
+        } else if (args[0].equals("protected-refusal")) {
+            try (var unused = SearchServer.start(new String[]{"--managed"})) {
+                throw new AssertionError("Protected collection was served over legacy HTTP");
+            } catch (OrganizationManifest.RecoveryException refused) {
+                System.out.println("Protected legacy launch refused");
             }
         } else {
             AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-01-01T00:00:00Z"));

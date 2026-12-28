@@ -2,7 +2,7 @@
 
 See the [decision register](SPL1_SCOPE_DECISIONS.md) for the exact selections. Rows that depend on future phases list planned acceptance criteria.
 
-Phase 9D implementation for R01–R05 and R13–R14 is locally completed. The student reports 48/48 browser checks on the pre-remediation build. Phase 9D.1 passed 35 focused storage checks and 1,239 full regression checks. Phase 9D.2 passed 43 focused storage checks and 1,247 full regression checks with three symlink privilege skips. R12 visibility remains planned in Phase 9E.
+Phase 9D implementation for R01–R05 and R13–R14 is locally completed. The student reports 48/48 browser checks on the pre-remediation build. Phase 9D.1 passed 35 focused storage checks and 1,239 full regression checks. Phase 9D.2 passed 43 focused storage checks and 1,247 full regression checks with three symlink privilege skips. Phase 9E.5 adds R12 visibility and local reader-isolation evidence.
 
 | ID | Implementation or planned phase | Tests and acceptance criteria |
 | --- | --- | --- |
@@ -12,12 +12,12 @@ Phase 9D implementation for R01–R05 and R13–R14 is locally completed. The st
 | SPL1-R04 | `SearchEngine`, `ClassicalRetrieval`, `app.js`, `reader.js` | `DocumentOrganizationTests`, `AdminHttpTests`, `BrowserClientTests.js`. Compare All, one and empty category, including lower global rank under Top 1. |
 | SPL1-R05 | Implicit legacy default in `DocumentOrganization`, initialization and digest verification in `DocumentStore` and `OrganizationManifest` | `DocumentOrganizationTests`. Verify legacy defaults, manifest or marker loss, one-byte category and tag changes, interrupted publication and restoration of matching metadata. Real OCR test opens a preexisting PNG. |
 | SPL1-R06 | `AccountStore`, `PasswordHasher`, `AuthenticationService`, `SessionService`, `AuthorizationHttp`, `auth.js` | Foundation and HTTPS authorization suites verify both roles, generic failure, expiry and logout. `AuthBrowserTests.js` verifies the sign-in and expiry model. |
-| SPL1-R07 | `AccountBootstrap`, `AccountManagementService`, `AuthorizationHttp` | Foundation and HTTPS authorization suites verify bootstrap, provisioning, state and password changes, and revision-based session revocation. Account administration is available through the protected API. |
-| SPL1-R08 | Phase 9E.4 administrator-only collection routes, Phase 9E.5 reader retrieval | HTTPS tests verify reader denial for search, document URLs and management. Phase 9E.5 must verify permitted reader retrieval and continued denial of mutations. |
-| SPL1-R09 | Phase 9E | Test direct requests, retrieval, matched terms, snippets, previews, downloads and statistical disclosure using both roles. |
+| SPL1-R07 | `AccountBootstrap`, `AccountManagementService`, `AuthorizationHttp`, `auth.js` | Foundation and HTTPS suites verify provisioning, role and password changes and revision-based revocation. The browser model exercises the administrator account controls. |
+| SPL1-R08 | Phase 9E.5 `AuthorizationHttp`, `SearchEngine` | Reader search and permitted direct reads work after migration. Management routes still deny readers. |
+| SPL1-R09 | `DocumentVisibilityTests`, `HttpsAuthorizationTests` | Compare reader scores, matched terms, snippets and work counters before and after hidden-corpus changes. Verify direct URLs, categories and administrative disclosure with both roles. |
 | SPL1-R10 | Phase 9E.4 and 10B | The local HTTPS suite verifies administrator document and organization mutations and denied anonymous or reader access. Physical acceptance remains pending. |
-| SPL1-R11 | Phase 9E.4, 9E.5 and 10B | The HTTPS suite verifies rejection of the legacy LAN listener and denial of reader collection routes. Phase 9E.5 must verify visibility-aware access with valid, expired and absent sessions. |
-| SPL1-R12 | `DocumentStore`, `DocumentOrganization`; visibility in Phase 9E | Check filename and category through rename and restart. Verify visibility enforcement in 9E. |
+| SPL1-R11 | Phase 9E.5 and 10B | HTTPS tests cover valid, expired and absent sessions, direct reader authorization and refusal of legacy HTTP for migrated collections. Physical reader verification remains pending. |
+| SPL1-R12 | `DocumentStore`, `DocumentOrganization`, `OrganizationManifest` | Verify explicit migration, protected defaults, stable visibility on replace and rename, grant removal on delete, and recovery and restart. |
 | SPL1-R13 | `DocumentStore.relocate`, `IndexedContent`, `OrganizationManifest` | `DocumentOrganizationTests`, `AdminHttpTests`. Match original SHA-256, preserve extracted text/Bijoy/tags, reject collisions and resolve interruptions. |
 | SPL1-R14 | `OrganizationHttp.inventory`, `admin.js` | `AdminHttpTests`, `AdminBrowserTests.js`. Validate category counts, format/source counts, byte total and LAN denial. |
 | SPL1-R15 | `SearchEngine`, `ClassicalRetrieval`, `app.js` | Existing Java, HTTP and browser suites plus six-mode filtered regression. |

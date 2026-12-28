@@ -24,7 +24,7 @@ let activeRequest = null;
 
 const collection = DocumentUi.mode(document.body.dataset.collectionMode);
 document.getElementById("active-collection").textContent = collection.label;
-document.getElementById("manage-documents").hidden = !collection.managed;
+document.getElementById("manage-documents").hidden = !collection.managed || document.body.dataset.readerView === "true";
 
 function selectedMode() {
     return form.querySelector('input[name="mode"]:checked').value;
@@ -248,7 +248,7 @@ if (searchCategory && (collection.managed || document.body.dataset.collectionMod
             for (const category of data.categories) {
                 const option = document.createElement("option");
                 option.value = category.id;
-                option.textContent = category.name;
+                option.textContent = Number.isSafeInteger(category.count) ? category.name + " (" + category.count + ")" : category.name;
                 searchCategory.appendChild(option);
             }
         } catch {

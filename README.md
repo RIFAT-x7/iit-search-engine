@@ -18,8 +18,9 @@ Phase 9E.1 and 9E.2 add a local SQLite account store, Argon2id password hashing,
 an interactive bootstrap CLI and Java account and session services. Managed
 startup verifies initialized account storage before opening listeners. Phase
 9E.3 adds HTTPS readiness on a private interface. Phase 9E.4 adds an
-authenticated HTTPS deployment with browser sign-in. Administrators can use
-the collection and Manager. Readers can sign in and view their own session.
+authenticated HTTPS deployment with browser sign-in. Phase 9E.5 adds document
+visibility and an isolated reader retrieval view. Administrators can use the
+complete collection and Manager.
 [Setup, backup and recovery](docs/PHASE_9E_AUTH_FOUNDATION.md)
 
 For HTTPS, set `IIT_HTTPS_BIND`, `IIT_HTTPS_PORT`, `IIT_HTTPS_HOST` and
@@ -32,8 +33,10 @@ that trusts the issuing CA and verifies the advertised name. [Certificate provis
 For authenticated HTTPS, bootstrap the account database, set
 `IIT_HTTPS_AUTH=enabled`, and launch with `--managed`, `--managed-mixed` or
 `--managed-bijoy-doc`. Open `https://<host>:<port>/` to sign in. This mode
-refuses `--managed-lan` and runs only the HTTPS listener. Reader collection
-access is scheduled for Phase 9E.5. [Authenticated HTTPS setup and route policy](docs/PHASE_9E_AUTH_FOUNDATION.md#phase-9e4-authenticated-https-deployment)
+refuses `--managed-lan` and runs only the HTTPS listener. After making the
+documented backups, use **Enable reader access** in the Manager to publish
+the existing documents. New uploads start as administrators only. Protected
+collections require authenticated HTTPS. [Deployment and recovery](docs/PHASE_9E_AUTH_FOUNDATION.md#phase-9e5-visibility-and-reader-access)
 
 The current browser and HTTP JSON API support ranked keyword search with optional
 optimized Top-K selection, exact phrase retrieval, explicit Boolean AND/OR,

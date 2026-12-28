@@ -29,6 +29,7 @@ final class BijoyAdminSession implements AutoCloseable {
                 return thread;
             });
     private java.util.concurrent.ScheduledFuture<?> expiration;
+    private String reviewOwner;
 
     record Group(int id, String original, String converted) {}
     record Discovery(String id, String format, List<String> groups) {}
@@ -62,7 +63,12 @@ final class BijoyAdminSession implements AutoCloseable {
     }
 
     synchronized String reserveDiscovery() {
+        return reserveDiscovery(null);
+    }
+
+    synchronized String reserveDiscovery(String owner) {
         reserve();
+        reviewOwner = owner;
         byte[] token = new byte[32];
         new SecureRandom().nextBytes(token);
         discoveryId = HexFormat.of().formatHex(token);
@@ -70,6 +76,13 @@ final class BijoyAdminSession implements AutoCloseable {
         String id = discoveryId;
         expiration = expiry.schedule(() -> expireDiscovery(id), LIFETIME, TimeUnit.NANOSECONDS);
         return id;
+    }
+
+    synchronized void requireOwner(String id, String owner) {
+        boolean current = id.equals(discoveryId) || session != null && (id.equals(session.id()) || id.equals(session.operationId()));
+        if (!current || !java.util.Objects.equals(reviewOwner, owner)) {
+            throw new IllegalStateException("Review unavailable");
+        }
     }
 
     private synchronized void expireDiscovery(String id) {
@@ -108,6 +121,7 @@ final class BijoyAdminSession implements AutoCloseable {
         discoveryId = null;
         discoveryStarted = false;
         if (closed || cancelled || session != null && clock.getAsLong() - session.expires() >= 0) { clearSession(); }
+        if (session == null) { reviewOwner = null; }
         cancelled = false;
         notifyAll();
     }
@@ -331,6 +345,7 @@ final class BijoyAdminSession implements AutoCloseable {
 
     private void clearSession() {
         session = null;
+        reviewOwner = null;
         if (expiration != null) { expiration.cancel(false); expiration = null; }
     }
 

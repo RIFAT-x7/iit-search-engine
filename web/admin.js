@@ -306,7 +306,9 @@
             const row = rows.get(name);
             if (row) {
                 const details = document.createElement("p");
-                details.textContent = categories.get(row.category) + (row.tags.length ? " · Tags: " + row.tags.join(", ") : "");
+                details.textContent = categories.get(row.category) + (row.tags.length ? " · Tags: " + row.tags.join(", ") : "")
+                    + (row.visibility === "READER_VISIBLE" ? " · Visible to readers"
+                        : row.visibility === "ADMIN_ONLY" ? " · Administrators only" : "");
                 item.appendChild(details);
             }
             inventory.appendChild(item);
@@ -328,10 +330,23 @@
         byId("document-category").value = row?.category || "uncategorized";
         byId("document-tags").value = row?.tags.join("\n") || "";
         byId("rename-target").value = row?.name || "";
+        if (accountMode) {
+            byId("document-visibility").value = row?.visibility === "READER_VISIBLE" ? "READER_VISIBLE" : "ADMIN_ONLY";
+            byId("save-visibility").disabled = !row;
+        }
     }
     function renderOrganization() {
         byId("organization-panel").hidden = !organization;
         if (!organization) { return; }
+        if (accountMode) {
+            const enabled = organization.visibilityEnabled === true;
+            byId("visibility-panel").hidden = false;
+            byId("enable-visibility").hidden = enabled;
+            byId("visibility-editor").hidden = !enabled;
+            byId("visibility-status").textContent = enabled
+                ? "New uploads start as administrators only. Select a document to publish a visibility change."
+                : "Back up the collection before publishing all existing documents to readers.";
+        }
         const parts = counts => Object.entries(counts).map(([name, count]) => name + " " + count).join(", ");
         byId("organization-summary").textContent = organization.total + " documents · "
             + organization.originalBytes.toLocaleString("en-US") + " original bytes"
@@ -374,7 +389,8 @@
             if ((await response.json()).status !== "saved") { throw new Error("Unconfirmed organization update"); }
             if (operation.id !== generation) { return; }
             pendingMutation = false;
-            confirmed = "Organization saved.";
+            confirmed = action === "enable-visibility" ? "Reader access enabled for existing documents."
+                : action === "set-visibility" ? "Document visibility published." : "Organization saved.";
             if (action === "create-category" || action === "rename-category") { byId("category-label").value = ""; }
             const data = await send("GET");
             if (operation.id !== generation) { return; }
@@ -908,6 +924,21 @@
     }
     byId("inventory-category").addEventListener("change", () => { renderInventory(); controls(); });
     byId("organization-document").addEventListener("change", loadDocumentOrganization);
+    if (accountMode) {
+        byId("enable-visibility").addEventListener("click", () => {
+            if (canChange() && organization && !organization.visibilityEnabled
+                    && window.confirm("Have you backed up this collection? Allow readers to access every current document?")) {
+                return saveOrganization("enable-visibility", { confirm: "publish-existing" });
+            }
+        });
+        byId("save-visibility").addEventListener("click", () => {
+            const name = byId("organization-document").value;
+            const visibility = byId("document-visibility").value;
+            if (name && organization?.visibilityEnabled && ["READER_VISIBLE", "ADMIN_ONLY"].includes(visibility)) {
+                return saveOrganization("set-visibility", { name, visibility });
+            }
+        });
+    }
     byId("category-form").addEventListener("submit", event => {
         event.preventDefault();
         return saveOrganization("create-category", { label: byId("category-label").value });

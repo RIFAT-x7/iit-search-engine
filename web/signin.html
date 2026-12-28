@@ -24,7 +24,34 @@
                 <a href="/search.html">Search collection</a>
                 <a href="/admin.html">Document Manager</a>
             </nav>
+            <nav id="reader-navigation" aria-label="Collection" hidden>
+                <a href="/search.html">Search available documents</a>
+            </nav>
             <button id="signout" type="button">Sign out</button>
+        </section>
+        <section id="account-management" hidden aria-labelledby="account-management-heading">
+            <h2 id="account-management-heading">Manage accounts</h2>
+            <form id="account-management-form">
+                <label for="managed-username">Username</label>
+                <input id="managed-username" maxlength="32" required>
+                <label for="account-action">Action</label>
+                <select id="account-action">
+                    <option value="inspect">Check account</option>
+                    <option value="create">Create reader</option>
+                    <option value="disable">Disable account</option>
+                    <option value="enable">Enable account</option>
+                    <option value="reset">Reset password</option>
+                    <option value="role">Change role</option>
+                </select>
+                <label id="managed-password-field" hidden>New password
+                    <input id="managed-password" type="password" autocomplete="new-password" maxlength="256">
+                </label>
+                <label id="managed-role-field" hidden>Role
+                    <select id="managed-role"><option value="READER">Reader</option><option value="ADMINISTRATOR">Administrator</option></select>
+                </label>
+                <button type="submit">Apply</button>
+            </form>
+            <p id="account-management-status" role="status"></p>
         </section>
         <noscript>Enable JavaScript to sign in.</noscript>
     </main>

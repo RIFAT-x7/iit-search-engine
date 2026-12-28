@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /** Versioned, bounded store format. A relocation records the original's identity before its move. */
 final class OrganizationManifest {
@@ -14,13 +15,16 @@ final class OrganizationManifest {
     static final String INITIALIZED = "organization-initialized";
     static final String STAGED = "organization-next";
     static final String INTEGRITY_STAGED = "organization-integrity-next";
+    static final String VISIBILITY_REQUIRED = "visibility-required";
+    static final byte[] VISIBILITY_MARKER = {'I', 'I', 'T', 'V', 1};
     static final byte[] INITIALIZATION_V1 = {'I', 'I', 'T', 'O', 1};
     static final int MAX_MARKER_BYTES = 140;
     static final int MAX_BYTES = 12 * 1024 * 1024;
     private static final int MAGIC = 0x4949544f; // IITO
     private static final int LEGACY_VERSION = 1;
     private static final int INITIALIZED_VERSION = 2;
-    private static final int VERSION = 3;
+    private static final int INTEGRITY_VERSION = 3;
+    static final int VISIBILITY_VERSION = 4;
 
     record Integrity(String current, String next) {
         byte[] encode() {
@@ -54,7 +58,7 @@ final class OrganizationManifest {
     static final State EMPTY = new State(DocumentOrganization.EMPTY, null);
 
     static byte[] encode(State state) throws IOException {
-        return encode(state, VERSION);
+        return encode(state, state.organization().visibilityEnabled() ? VISIBILITY_VERSION : INTEGRITY_VERSION);
     }
 
     static byte[] bootstrap() throws IOException {
@@ -79,6 +83,10 @@ final class OrganizationManifest {
                 out.writeInt(entry.getValue().tags().size());
                 for (String tag : entry.getValue().tags()) { out.writeUTF(tag); }
             }
+            if (version == VISIBILITY_VERSION) {
+                out.writeInt(organization.readerVisible().size());
+                for (String name : new TreeSet<>(organization.readerVisible())) { out.writeUTF(name); }
+            }
             var pending = state.pending();
             out.writeBoolean(pending != null);
             if (pending != null) {
@@ -96,10 +104,11 @@ final class OrganizationManifest {
         try (var in = new DataInputStream(new ByteArrayInputStream(bytes))) {
             if (in.readInt() != MAGIC) { throw invalid(); }
             int version = in.readInt();
-            if (version != VERSION && version != INITIALIZED_VERSION && version != LEGACY_VERSION) {
+            if (version != VISIBILITY_VERSION && version != INTEGRITY_VERSION
+                    && version != INITIALIZED_VERSION && version != LEGACY_VERSION) {
                 throw new IOException("Unsupported organization metadata version.");
             }
-            if (version == VERSION && !verified) {
+            if (version >= INTEGRITY_VERSION && !verified) {
                 throw new IOException("Organization integrity record is missing.");
             }
             if (version == INITIALIZED_VERSION && !initialized) {
@@ -137,15 +146,22 @@ final class OrganizationManifest {
                 if (!categories.containsKey(category) || entry.equals(DocumentOrganization.UNASSIGNED)
                         || entries.putIfAbsent(filename, entry) != null) { throw invalid(); }
             }
+            var grants = new HashSet<String>();
+            if (version == VISIBILITY_VERSION) {
+                int grantCount = count(in, DocumentOrganization.MAX_ENTRIES);
+                for (int i = 0; i < grantCount; i++) {
+                    if (!grants.add(in.readUTF())) { throw invalid(); }
+                }
+            }
             Relocation pending = null;
             int flag = in.readUnsignedByte();
             if (flag == 1) {
                 String from = in.readUTF(), to = in.readUTF(), fingerprint = in.readUTF();
-                if (!fingerprint.matches("[0-9a-f]{64}") || entries.containsKey(to)) { throw invalid(); }
+                if (!fingerprint.matches("[0-9a-f]{64}") || entries.containsKey(to) || grants.contains(to)) { throw invalid(); }
                 pending = new Relocation(from, to.isEmpty() ? null : to, fingerprint);
             } else if (flag != 0) { throw invalid(); }
             if (in.read() != -1) { throw invalid(); }
-            return new State(new DocumentOrganization(categories, entries), pending);
+            return new State(new DocumentOrganization(categories, entries, version == VISIBILITY_VERSION, grants), pending);
         } catch (IllegalArgumentException invalidLabel) {
             throw new IOException("Invalid organization metadata.", invalidLabel);
         }

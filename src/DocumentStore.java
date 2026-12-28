@@ -57,7 +57,8 @@ public final class DocumentStore implements AutoCloseable {
     private static final byte[] MARKER = {1};
     private static final Set<String> WORK_FILES = Set.of("lock", "next", "previous",
             SETTINGS, SETTINGS_MARKER, SETTINGS_NEXT, OrganizationManifest.FILE, OrganizationManifest.STAGED,
-            OrganizationManifest.INITIALIZED, OrganizationManifest.INTEGRITY_STAGED);
+            OrganizationManifest.INITIALIZED, OrganizationManifest.INTEGRITY_STAGED,
+            OrganizationManifest.VISIBILITY_REQUIRED);
     private final Path root;
     private final Path work;
     private final int maxDocumentBytes;
@@ -66,11 +67,13 @@ public final class DocumentStore implements AutoCloseable {
     private final LegacyDocAdapter legacyDoc;
     private final DocumentOcr ocr;
     private final AfterMove afterMove;
+    private final boolean authenticatedDeployment;
     private final SearchEngine engine = new SearchEngine(true);
     private final Object rootKey;
     private final Object workKey;
     private FileChannel lockChannel;
     private boolean organizationInitialized;
+    private boolean visibilityRequired;
     private FileLock collectionLock;
     private Object lockKey;
     private Map<String, ManagedBijoyMetadata.Selection> publishedSettings = Map.of();
@@ -107,6 +110,7 @@ public final class DocumentStore implements AutoCloseable {
         // Package-local seam for deterministic filesystem interference tests.
         void verify() throws IOException;
         default void beforeOriginalMove() throws IOException {}
+        default void beforeVisibilityCommit() throws IOException {}
     }
 
     public DocumentStore(Path directory) throws IOException {
@@ -159,6 +163,24 @@ public final class DocumentStore implements AutoCloseable {
 
     private DocumentStore(Path directory, int maxDocumentBytes, Admission admission, AfterMove afterMove,
                           LegacyDocAdapter worker, int maxTxtBytes, DocumentOcr ocr) throws IOException {
+        this(directory, maxDocumentBytes, admission, afterMove, worker, maxTxtBytes, ocr, false);
+    }
+
+    static DocumentStore openAuthenticated(Path directory, boolean mixed, LegacyDocAdapter worker, DocumentOcr ocr)
+            throws IOException {
+        return openAuthenticated(directory, mixed, worker, ocr, () -> {});
+    }
+
+    static DocumentStore openAuthenticated(Path directory, boolean mixed, LegacyDocAdapter worker, DocumentOcr ocr,
+                                           AfterMove afterMove) throws IOException {
+        Admission admission = worker != null ? Admission.RESTRICTED_DOC : mixed ? Admission.MIXED : Admission.TXT_ONLY;
+        return new DocumentStore(directory, mixed ? DEFAULT_MIXED_DOCUMENT_BYTES : DEFAULT_MAX_DOCUMENT_BYTES,
+                admission, afterMove, worker, DEFAULT_MAX_DOCUMENT_BYTES, ocr, true);
+    }
+
+    private DocumentStore(Path directory, int maxDocumentBytes, Admission admission, AfterMove afterMove,
+                          LegacyDocAdapter worker, int maxTxtBytes, DocumentOcr ocr, boolean authenticatedDeployment)
+            throws IOException {
         if (directory == null || maxDocumentBytes < 1) {
             throw new IllegalArgumentException("A directory and positive document size limit are required.");
         }
@@ -171,6 +193,7 @@ public final class DocumentStore implements AutoCloseable {
         this.legacyDoc = worker;
         this.ocr = ocr;
         this.afterMove = Objects.requireNonNull(afterMove);
+        this.authenticatedDeployment = authenticatedDeployment;
         root = directory.toAbsolutePath().normalize();
         checkDirectories(root.getParent());
         if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) { Files.createDirectory(root); }
@@ -207,6 +230,24 @@ public final class DocumentStore implements AutoCloseable {
 
     /** Retrieval access only. Rebuild this owned engine through reload(). */
     public SearchEngine getSearchEngine() { return engine; }
+
+    static void requireUnprotectedIndexPath(Path collection) throws IOException {
+        Path work = collection.resolve(WORK_DIRECTORY);
+        if (Files.notExists(work, LinkOption.NOFOLLOW_LINKS)) { return; }
+        checkDirectories(work);
+        if (!Files.notExists(work.resolve(OrganizationManifest.VISIBILITY_REQUIRED), LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Protected collections require authenticated HTTPS.");
+        }
+        Path manifest = work.resolve(OrganizationManifest.FILE);
+        if (!Files.notExists(manifest, LinkOption.NOFOLLOW_LINKS)) {
+            requireRegularFile(manifest);
+            try (var header = new java.io.DataInputStream(Files.newInputStream(manifest, LinkOption.NOFOLLOW_LINKS))) {
+                if (header.readInt() != 0x4949544f || header.readInt() >= OrganizationManifest.VISIBILITY_VERSION) {
+                    throw new IOException("Protected or unrecognized managed collection.");
+                }
+            }
+        }
+    }
 
     /** Published inventory only; offline changes require reload(). */
     public List<String> listDocumentNames() throws IOException {
@@ -290,7 +331,10 @@ public final class DocumentStore implements AutoCloseable {
     public synchronized void delete(String filename) throws IOException {
         ensureUsable();
         DocumentFormat format = validateFilename(filename);
-        if (engine.snapshot().organization().entries().containsKey(filename)) { relocate(filename, null); }
+        var organization = engine.snapshot().organization();
+        if (organization.entries().containsKey(filename) || organization.readerVisible().contains(filename)) {
+            relocate(filename, null);
+        }
         else { change(filename, format, null, Operation.DELETE, null); }
     }
 
@@ -319,14 +363,34 @@ public final class DocumentStore implements AutoCloseable {
         saveOrganization(snapshot.organization().assign(name, category, tags));
     }
 
+    synchronized void enableVisibility() throws IOException {
+        if (!authenticatedDeployment) { throw new IllegalArgumentException("Authenticated HTTPS is required."); }
+        var snapshot = organizationInventory();
+        saveOrganization(snapshot.organization().enableVisibility(snapshot.names()));
+    }
+
+    synchronized void setVisibility(String name, DocumentOrganization.Visibility visibility) throws IOException {
+        if (!authenticatedDeployment) { throw new IllegalArgumentException("Authenticated HTTPS is required."); }
+        var snapshot = organizationInventory();
+        validateFilename(name);
+        if (snapshot.find(name) == null) { throw new NoSuchFileException(name); }
+        saveOrganization(snapshot.organization().setVisibility(name, visibility));
+    }
+
     private void saveOrganization(DocumentOrganization next) throws IOException {
         ensureUsable();
         var snapshot = engine.snapshot();
         verifyOriginals(snapshot);
         settlePublishedOrganization(snapshot);
         if (!next.equals(snapshot.organization())) {
-            var candidate = snapshot.withOrganization(next);
-            persistOrganization(new OrganizationManifest.State(next, null));
+            var candidate = engine.withReaderView(snapshot.withOrganization(next));
+            boolean migrating = next.visibilityEnabled() && !snapshot.organization().visibilityEnabled();
+            try {
+                persistOrganization(new OrganizationManifest.State(next, null), migrating);
+            } catch (IOException | RuntimeException failure) {
+                if (next.visibilityEnabled()) { recoveryRequired = true; }
+                throw failure;
+            }
             engine.publish(candidate);
         }
     }
@@ -358,7 +422,7 @@ public final class DocumentStore implements AutoCloseable {
                     : published.find(name));
         }
         var nextOrganization = published.organization().relocate(from, to);
-        var candidate = preparation.finish().withOrganization(nextOrganization);
+        var candidate = engine.withReaderView(preparation.finish().withOrganization(nextOrganization));
         var nextSettings = relocateSettings(publishedSettings, from, to);
         byte[] original = source.copyOriginalBytes();
         var journal = new OrganizationManifest.State(published.organization(),
@@ -454,7 +518,7 @@ public final class DocumentStore implements AutoCloseable {
                     preparation.add(unchanged);
                 }
             }
-            candidate = preparation.finish().withOrganization(published.organization());
+            candidate = engine.withReaderView(preparation.finish().withOrganization(published.organization()));
         } catch (RuntimeException failure) {
             throw new IOException("Document preparation failed; previous disk content and index were preserved.", failure);
         }
@@ -553,7 +617,7 @@ public final class DocumentStore implements AutoCloseable {
     }
 
     private final class Preparation {
-        private final SearchEngine.Candidate candidate = engine.new Candidate(admission != Admission.TXT_ONLY);
+        private final SearchEngine.Candidate candidate = engine.new Candidate(authenticatedDeployment || admission != Admission.TXT_ONLY);
         private long originalBytes;
         private long textUnits;
         private int remainingPositions = admission == Admission.TXT_ONLY ? Integer.MAX_VALUE : MAX_MIXED_POSITIONS;
@@ -919,12 +983,19 @@ public final class DocumentStore implements AutoCloseable {
         Path manifest = work.resolve(OrganizationManifest.FILE);
         Path marker = work.resolve(OrganizationManifest.INITIALIZED);
         try {
+            Path protection = work.resolve(OrganizationManifest.VISIBILITY_REQUIRED);
+            boolean protectedCollection = !Files.notExists(protection, LinkOption.NOFOLLOW_LINKS);
+            if ((protectedCollection && (!authenticatedDeployment || !Arrays.equals(OrganizationManifest.VISIBILITY_MARKER,
+                    readFile(protection, OrganizationManifest.VISIBILITY_MARKER.length))))
+                    || (visibilityRequired && !protectedCollection)) {
+                throw new IOException("Protected collection requires authenticated HTTPS and intact visibility metadata.");
+            }
             boolean initialized = !Files.notExists(marker, LinkOption.NOFOLLOW_LINKS);
             if (organizationInitialized && !initialized) {
                 throw new IOException("Organization initialization marker is missing.");
             }
             if (Files.notExists(manifest, LinkOption.NOFOLLOW_LINKS)) {
-                if (initialized) { throw new IOException("Organization manifest is missing."); }
+                if (initialized || protectedCollection) { throw new IOException("Organization manifest is missing."); }
                 return new OrganizationFiles(OrganizationManifest.EMPTY, null, false);
             }
             byte[] bytes = readFile(manifest, OrganizationManifest.MAX_BYTES);
@@ -940,6 +1011,10 @@ public final class DocumentStore implements AutoCloseable {
                 }
             }
             var state = OrganizationManifest.decode(bytes, initialized, verified);
+            if (state.organization().visibilityEnabled() != protectedCollection) {
+                throw new IOException("Visibility marker and organization version do not match.");
+            }
+            visibilityRequired = protectedCollection;
             organizationInitialized = initialized;
             return new OrganizationFiles(state, digest, verified);
         } catch (IOException damaged) {
@@ -948,6 +1023,10 @@ public final class DocumentStore implements AutoCloseable {
     }
 
     private void persistOrganization(OrganizationManifest.State state) throws IOException {
+        persistOrganization(state, false);
+    }
+
+    private void persistOrganization(OrganizationManifest.State state, boolean migrating) throws IOException {
         byte[] bytes = OrganizationManifest.encode(state);
         checkLocations();
         String digest = readOrganizationFiles().digest();
@@ -965,7 +1044,17 @@ public final class DocumentStore implements AutoCloseable {
         Files.deleteIfExists(staged);
         stage(staged, bytes);
         publishOrganizationIntegrity(new OrganizationManifest.Integrity(digest, ManagedBijoyMetadata.fingerprint(bytes)));
-        atomicMove(staged, manifest);
+        try {
+            if (migrating) {
+                visibilityRequired = true;
+                stage(work.resolve(OrganizationManifest.VISIBILITY_REQUIRED), OrganizationManifest.VISIBILITY_MARKER);
+                afterMove.beforeVisibilityCommit();
+            }
+            atomicMove(staged, manifest);
+        } catch (IOException | RuntimeException failure) {
+            if (migrating) { recoveryRequired = true; }
+            throw failure;
+        }
     }
 
     private void publishOrganizationIntegrity(OrganizationManifest.Integrity integrity) throws IOException {
@@ -982,6 +1071,7 @@ public final class DocumentStore implements AutoCloseable {
     private OrganizationRecovery resolveOrganization(OrganizationManifest.State state,
                                                      ManagedBijoyMetadata.State settings) throws IOException {
         for (String name : state.organization().entries().keySet()) { settingsFormat(name); }
+        for (String name : state.organization().readerVisible()) { settingsFormat(name); }
         var pending = state.pending();
         if (pending == null) { return new OrganizationRecovery(state.organization(), settings); }
         String from = pending.from(), to = pending.to();
@@ -1058,13 +1148,14 @@ public final class DocumentStore implements AutoCloseable {
         }
         verifyOriginals(candidate);
         verifySettings(state);
-        if (!candidate.names().containsAll(resolved.organization().entries().keySet())) {
+        if (!candidate.names().containsAll(resolved.organization().entries().keySet())
+                || !candidate.names().containsAll(resolved.organization().readerVisible())) {
             throw new IOException("Managed organization metadata references a missing document.");
         }
         if (!readOrganization().equals(organization) || !resolveOrganization(organization, state).equals(resolved)) {
             throw new IOException("Managed organization metadata changed during rebuild.");
         }
-        candidate = candidate.withOrganization(resolved.organization());
+        candidate = engine.withReaderView(candidate.withOrganization(resolved.organization()));
         // Keep the journal available if validation or worker extraction failed.
         if (pending != null) { persistSettings(settled); }
         settleOrganization(organization, state, resolved);

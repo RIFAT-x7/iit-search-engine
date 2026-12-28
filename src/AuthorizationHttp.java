@@ -18,7 +18,7 @@ final class AuthorizationHttp implements HttpHandler {
     private static final String LOGIN_COOKIE = "__Host-IITLOGIN";
     private static final String COOKIE_FLAGS = "; Secure; HttpOnly; Path=/; SameSite=Strict; Max-Age=";
     private static final String CSRF = "X-IIT-CSRF";
-    private enum Access { PUBLIC, SESSION, ADMINISTRATOR }
+    private enum Access { PUBLIC, SESSION, COLLECTION, ADMINISTRATOR }
     private enum Target { READY, READ, DOCUMENT_ADMIN, CHALLENGE, LOGIN, LOGOUT, SESSION, ACCOUNTS }
     private record Route(Access access, Target target, List<String> methods, boolean queryAllowed) {}
     private record Principal(Account account) {
@@ -31,16 +31,25 @@ final class AuthorizationHttp implements HttpHandler {
     private final SessionService sessions;
     private final AccountManagementService accounts;
     private final LoginChallenge challenges;
-    private final HttpHandler reads;
+    private final DocumentStore store;
+    private final CollectionReads reads;
     private final AdminDocumentHandler documents;
 
+    @FunctionalInterface
+    interface CollectionReads {
+        void handle(HttpExchange exchange, SearchEngine.EngineState view, boolean reader, SearchServer.ResponseCheck check)
+                throws IOException;
+    }
+
     AuthorizationHttp(HttpsTransport transport, AuthenticationService authentication, SessionService sessions,
-                      AccountManagementService accounts, Clock clock, HttpHandler reads, AdminDocumentHandler documents) {
+                      AccountManagementService accounts, Clock clock, DocumentStore store, CollectionReads reads,
+                      AdminDocumentHandler documents) {
         this.transport = transport;
         this.authentication = authentication;
         this.sessions = sessions;
         this.accounts = accounts;
         this.challenges = new LoginChallenge(clock);
+        this.store = store;
         this.reads = reads;
         this.documents = documents;
     }
@@ -61,7 +70,9 @@ final class AuthorizationHttp implements HttpHandler {
                 "/document/view", "/document/text", "/document/download")) {
             boolean query = List.of("/reader.html", "/search", "/document/view", "/document/text", "/document/download")
                     .contains(path);
-            routes.put(path, new Route(Access.ADMINISTRATOR, Target.READ, List.of("GET"), query));
+            Access access = List.of("/admin.html", "/admin.js", "/admin.css").contains(path)
+                    ? Access.ADMINISTRATOR : Access.COLLECTION;
+            routes.put(path, new Route(access, Target.READ, List.of("GET"), query));
         }
         AdminDocumentHandler.ROUTES.forEach((path, methods) ->
                 routes.put(path, new Route(Access.ADMINISTRATOR, Target.DOCUMENT_ADMIN, methods, true)));
@@ -120,8 +131,20 @@ final class AuthorizationHttp implements HttpHandler {
         }
         switch (route.target()) {
             case READY -> transport.readiness(exchange);
-            case READ -> reads.handle(exchange);
-            case DOCUMENT_ADMIN -> documents.handleAuthorized(exchange);
+            case READ -> {
+                if (view == null) {
+                    reads.handle(exchange, store.getSearchEngine().snapshot(), false, () -> true);
+                } else {
+                    readCollection(exchange, token, new Principal(view.account()));
+                }
+            }
+            case DOCUMENT_ADMIN -> {
+                var principal = new Principal(view.account());
+                if (stillAuthorized(exchange, token, principal)) {
+                    String owner = ManagedBijoyMetadata.fingerprint(view.csrf().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    documents.handleAuthorized(exchange, owner, () -> stillAuthorized(exchange, token, principal));
+                }
+            }
             case CHALLENGE -> challenge(exchange);
             case LOGIN -> login(exchange, token, suppliedCsrf);
             case LOGOUT -> {
@@ -134,9 +157,55 @@ final class AuthorizationHttp implements HttpHandler {
                 }
             }
             case SESSION -> SearchServer.sendJson(exchange, 200, identity(view.account())
-                    + ",\"csrf\":" + SearchServer.jsonString(view.csrf()) + "}");
+                    + ",\"csrf\":" + SearchServer.jsonString(view.csrf())
+                    + ",\"collectionAvailable\":" + (view.account().role() == Account.Role.ADMINISTRATOR
+                    || store.getSearchEngine().snapshot().reader() != null) + "}");
             case ACCOUNTS -> accountOperation(exchange, token);
         }
+    }
+
+    private void readCollection(HttpExchange exchange, String token, Principal principal) throws IOException {
+        boolean reader = !principal.administrator();
+        SearchEngine.EngineState captured = collectionView(exchange, reader);
+        if (captured == null) { return; }
+        reads.handle(exchange, captured, reader, () -> {
+            synchronized (store) {
+                var latest = collectionView(exchange, reader);
+                if (latest == null) { return false; }
+                if (!stillAuthorized(exchange, token, principal)) { return false; }
+                if (latest != captured) {
+                    error(exchange, 409, "Collection changed. Retry the request.");
+                    return false;
+                }
+                return true;
+            }
+        });
+    }
+
+    private SearchEngine.EngineState collectionView(HttpExchange exchange, boolean reader) throws IOException {
+        SearchEngine.EngineState generation;
+        try { generation = store.organizationInventory(); }
+        catch (IOException unavailable) {
+            error(exchange, 503, "Collection unavailable.");
+            return null;
+        }
+        if (!reader) { return generation; }
+        if (generation.reader() == null) { error(exchange, 403, "Request forbidden."); }
+        return generation.reader();
+    }
+
+    private boolean stillAuthorized(HttpExchange exchange, String token, Principal principal) throws IOException {
+        Account account;
+        try { account = sessions.validate(token).orElse(null); }
+        catch (IOException unavailable) {
+            error(exchange, 503, "Authentication unavailable.");
+            return false;
+        }
+        if (!principal.account().equals(account)) {
+            error(exchange, 401, "Authentication required.");
+            return false;
+        }
+        return true;
     }
 
     private void challenge(HttpExchange exchange) throws IOException {

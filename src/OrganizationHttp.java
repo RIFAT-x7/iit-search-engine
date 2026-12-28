@@ -20,8 +20,20 @@ final class OrganizationHttp {
         return categories(organization, null);
     }
 
+    static String readerCategories(SearchEngine.EngineState snapshot) {
+        var organization = snapshot.organization();
+        var counts = new HashMap<String, Integer>();
+        for (String name : snapshot.names()) { counts.merge(organization.entry(name).category(), 1, Integer::sum); }
+        return categories(organization, counts, true);
+    }
+
     private static String categories(DocumentOrganization organization, Map<String, Integer> counts) {
+        return categories(organization, counts, false);
+    }
+
+    private static String categories(DocumentOrganization organization, Map<String, Integer> counts, boolean visibleOnly) {
         return organization.categories().entrySet().stream()
+                .filter(category -> !visibleOnly || counts.containsKey(category.getKey()))
                 .sorted(Comparator.comparing((Map.Entry<String, String> entry) ->
                         !entry.getKey().equals(DocumentOrganization.DEFAULT)).thenComparing(Map.Entry::getValue))
                 .map(category -> "{\"id\":" + SearchServer.jsonString(category.getKey())
@@ -47,12 +59,15 @@ final class OrganizationHttp {
             sources.merge(content.source().name(), 1, Integer::sum);
             rows.add("{\"name\":" + SearchServer.jsonString(name)
                     + ",\"category\":" + SearchServer.jsonString(entry.category())
-                    + ",\"tags\":" + strings(entry.tags()) + "}");
+                    + ",\"tags\":" + strings(entry.tags())
+                    + (organization.visibilityEnabled() ? ",\"visibility\":" + SearchServer.jsonString(organization.visibility(name).name()) : "")
+                    + "}");
         }
         return "{\"documents\":" + strings(names) + ",\"organization\":{\"categories\":"
                 + categories(organization, counts) + ",\"rows\":[" + String.join(",", rows)
                 + "],\"total\":" + names.size() + ",\"originalBytes\":" + bytes
-                + ",\"formats\":" + totals(formats) + ",\"sources\":" + totals(sources) + "}}";
+                + ",\"formats\":" + totals(formats) + ",\"sources\":" + totals(sources)
+                + (organization.visibilityEnabled() ? ",\"visibilityEnabled\":true" : "") + "}}";
     }
 
     private static String totals(Map<String, Integer> counts) {
@@ -91,6 +106,12 @@ final class OrganizationHttp {
                 case "assign" -> store.assignOrganization(one(fields, "name"), one(fields, "category"),
                         fields.getOrDefault("tag", List.of()));
                 case "rename-document" -> store.rename(one(fields, "name"), one(fields, "target"));
+                case "enable-visibility" -> {
+                    if (!"publish-existing".equals(one(fields, "confirm"))) { throw invalid(); }
+                    store.enableVisibility();
+                }
+                case "set-visibility" -> store.setVisibility(one(fields, "name"),
+                        DocumentOrganization.Visibility.valueOf(one(fields, "visibility")));
                 default -> throw invalid();
             }
         } catch (FileAlreadyExistsException duplicate) {
@@ -130,6 +151,8 @@ final class OrganizationHttp {
             case "delete-category" -> List.of("action", "category");
             case "assign" -> List.of("action", "name", "category");
             case "rename-document" -> List.of("action", "name", "target");
+            case "enable-visibility" -> List.of("action", "confirm");
+            case "set-visibility" -> List.of("action", "name", "visibility");
             default -> throw invalid();
         };
         if (!fields.keySet().containsAll(required) || fields.keySet().stream().anyMatch(key ->

@@ -132,11 +132,10 @@ public class SearchServer {
                             Path.of(System.getenv("IIT_DOC_WORKER_JAVA")),
                             Long.parseLong(System.getenv("IIT_DOC_WORKER_JAVA_SIZE")),
                             System.getenv("IIT_DOC_WORKER_JAVA_SHA256"), System.getenv("IIT_DOC_WORKER_MANIFEST_SHA256"));
-                    store = DocumentStore.openWithOcr(Path.of(collection), worker, extraction);
-                } else {
-                    store = mixed ? DocumentStore.openWithOcr(Path.of(collection), null, extraction)
-                            : new DocumentStore(Path.of(collection));
                 }
+                Path path = Path.of(collection);
+                store = authenticated ? DocumentStore.openAuthenticated(path, mixed, worker, extraction)
+                        : mixed ? DocumentStore.openWithOcr(path, worker, extraction) : new DocumentStore(path);
                 engine = store.getSearchEngine();
             } else {
                 engine = new SearchEngine();
@@ -175,8 +174,10 @@ public class SearchServer {
                     var passwords = new PasswordHasher();
                     var auth = new AuthenticationService(sessions, passwords, clock, AuthenticationService.AttemptPolicy.DEFAULT);
                     var management = new AccountManagementService(sessions, passwords);
-                    var gate = new AuthorizationHttp(transport, auth, sessions, management, clock,
-                            readHandler(engine, authenticatedAssets(assets, collectionMode), null), admin);
+                    var httpsAssets = authenticatedAssets(assets, collectionMode);
+                    var gate = new AuthorizationHttp(transport, auth, sessions, management, clock, store,
+                            (exchange, view, readerView, check) -> read(exchange, SearchEngine.captured(view),
+                                    httpsAssets, null, readerView, check), admin);
                     https = Listener.prepare(transport.prepare(accepting::get, gate));
                 } else {
                     https = Listener.prepare(transport.prepare(accepting::get));
@@ -233,71 +234,72 @@ public class SearchServer {
 
     private static void serveReads(HttpServer server, SearchEngine engine,
                                    Map<String, BrowserAsset> assets, LanAccess lan, AtomicBoolean accepting) {
-        server.createContext("/", whenAccepting(accepting, readHandler(engine, assets, lan)));
+        server.createContext("/", whenAccepting(accepting, exchange ->
+                read(exchange, SearchEngine.captured(engine.snapshot()), assets, lan, false, () -> true)));
     }
 
-    private static HttpHandler readHandler(SearchEngine engine, Map<String, BrowserAsset> assets, LanAccess lan) {
-        return exchange -> {
-            try {
-                if (lan != null && !lan.allows(exchange)) {
-                    exchange.sendResponseHeaders(403, -1);
-                    return;
-                }
-                String path = exchange.getRequestURI().getRawPath();
-                boolean documentRoute = "/document/view".equals(path) || "/document/download".equals(path)
-                        || "/document/text".equals(path);
-                BrowserAsset asset = assets.get(path);
-                // Context matching uses prefixes, so accept only exact route paths.
-                if (asset == null && !"/health".equals(path) && !"/search".equals(path)
-                        && !"/categories".equals(path) && !documentRoute) {
-                    exchange.sendResponseHeaders(404, -1);
-                } else if (!"GET".equals(exchange.getRequestMethod())) {
-                    exchange.getResponseHeaders().set("Allow", "GET");
-                    exchange.sendResponseHeaders(405, -1);
-                } else if (asset != null) {
-                    if (path.startsWith("/admin.")) {
-                        exchange.getResponseHeaders().set("Cache-Control", "no-store");
-                        exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
-                        if (!exchange.getResponseHeaders().containsKey("Content-Security-Policy")) {
-                            exchange.getResponseHeaders().set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
-                        }
-                    }
-                    sendResponse(exchange, 200, asset.content(), asset.mediaType());
-                } else if ("/health".equals(path)) {
-                    sendText(exchange, 200, "OK");
-                } else if ("/categories".equals(path)) {
-                    exchange.getResponseHeaders().set("Cache-Control", "no-store");
-                    sendJson(exchange, 200, "{\"categories\":"
-                            + OrganizationHttp.categories(engine.snapshot().organization()) + "}");
-                } else if (documentRoute) {
-                    sendDocument(exchange, engine, path);
-                } else {
-                    try {
-                        SearchRequest request = parseQuery(exchange.getRequestURI().getRawQuery());
-                        if ("phrase".equals(request.mode())) {
-                            sendJson(exchange, 200, documentJson(request.query(), request.mode(),
-                                    engine.searchPhrase(request.query(), request.category())));
-                        } else if ("boolean".equals(request.mode())) {
-                            sendJson(exchange, 200, documentJson(request.query(), request.mode(),
-                                    engine.searchBoolean(request.query(), request.category())));
-                        } else if (request.classicalMode() != null) {
-                            sendJson(exchange, 200, classicalJson(request,
-                                    engine.searchClassical(request.query(), request.classicalMode(), request.k(), request.category()).hits()));
-                        } else {
-                            sendJson(exchange, 200, searchJson(request.query(),
-                                    request.k() == null ? engine.search(request.query(), request.category())
-                                            : engine.searchTopK(request.query(), request.k(), request.category())));
-                        }
-                    } catch (IllegalArgumentException invalidQuery) {
-                        sendJson(exchange, 400, "{\"error\":"
-                                + jsonString("Bad request: " + invalidQuery.getMessage()) + "}");
-                        return;
-                    }
+    @FunctionalInterface
+    interface ResponseCheck { boolean allowed() throws IOException; }
 
-                }
-            } finally {
-                exchange.close();
+    private static void read(HttpExchange exchange, SearchEngine engine, Map<String, BrowserAsset> assets,
+                             LanAccess lan, boolean readerView, ResponseCheck check) throws IOException {
+        try (exchange) {
+            if (lan != null && !lan.allows(exchange)) {
+                exchange.sendResponseHeaders(403, -1);
+                return;
             }
+            String path = exchange.getRequestURI().getRawPath();
+            boolean documentRoute = "/document/view".equals(path) || "/document/download".equals(path)
+                    || "/document/text".equals(path);
+            BrowserAsset asset = assets.get(path);
+            if (asset == null && !"/health".equals(path) && !"/search".equals(path)
+                    && !"/categories".equals(path) && !documentRoute) {
+                exchange.sendResponseHeaders(404, -1);
+            } else if (!"GET".equals(exchange.getRequestMethod())) {
+                exchange.getResponseHeaders().set("Allow", "GET");
+                exchange.sendResponseHeaders(405, -1);
+            } else if (asset != null) {
+                if (path.startsWith("/admin.")) {
+                    exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                    exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+                    if (!exchange.getResponseHeaders().containsKey("Content-Security-Policy")) {
+                        exchange.getResponseHeaders().set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+                    }
+                }
+                String text = readerView && "/search.html".equals(path)
+                        ? asset.content().replace("<body ", "<body data-reader-view=\"true\" ") : asset.content();
+                if (check.allowed()) { sendResponse(exchange, 200, text, asset.mediaType()); }
+            } else if ("/health".equals(path)) {
+                sendText(exchange, 200, "OK");
+            } else if ("/categories".equals(path)) {
+                exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                var snapshot = engine.snapshot();
+                String categories = readerView ? OrganizationHttp.readerCategories(snapshot)
+                        : OrganizationHttp.categories(snapshot.organization());
+                if (check.allowed()) { sendJson(exchange, 200, "{\"categories\":" + categories + "}"); }
+            } else if (documentRoute) {
+                sendDocument(exchange, engine, path, check);
+            } else {
+                int status = 200;
+                String json;
+                try { json = searchResponse(engine, parseQuery(exchange.getRequestURI().getRawQuery())); }
+                catch (IllegalArgumentException invalidQuery) {
+                    status = 400;
+                    json = "{\"error\":" + jsonString("Bad request: " + invalidQuery.getMessage()) + "}";
+                }
+                if (check.allowed()) { sendJson(exchange, status, json); }
+            }
+        }
+    }
+
+    private static String searchResponse(SearchEngine engine, SearchRequest request) {
+        return switch (request.mode()) {
+            case "phrase" -> documentJson(request.query(), request.mode(), engine.searchPhrase(request.query(), request.category()));
+            case "boolean" -> documentJson(request.query(), request.mode(), engine.searchBoolean(request.query(), request.category()));
+            default -> request.classicalMode() != null ? classicalJson(request,
+                    engine.searchClassical(request.query(), request.classicalMode(), request.k(), request.category()).hits())
+                    : searchJson(request.query(), request.k() == null ? engine.search(request.query(), request.category())
+                            : engine.searchTopK(request.query(), request.k(), request.category()));
         };
     }
 
@@ -307,7 +309,9 @@ public class SearchServer {
             throws IOException {
         var assets = new HashMap<>(legacy);
         assets.put("/search.html", sessionPage(assets.get("/")));
-        assets.put("/reader.html", sessionPage(assets.get("/reader.html")));
+        var reader = sessionPage(assets.get("/reader.html"));
+        assets.put("/reader.html", new BrowserAsset(reader.content()
+                .replace("href=\"/\" class=\"back-link\"", "href=\"/search.html\" class=\"back-link\""), reader.mediaType()));
         var manager = sessionPage(assets.get("/admin.html"));
         assets.put("/admin.html", new BrowserAsset(manager.content().replace("id=\"access-panel\"", "id=\"access-panel\" hidden"),
                 manager.mediaType()));
@@ -357,32 +361,34 @@ public class SearchServer {
         assets.put(path, new BrowserAsset(content, mediaType + "; charset=utf-8"));
     }
 
-    private static void sendDocument(HttpExchange exchange, SearchEngine engine, String path) throws IOException {
+    private static void sendDocument(HttpExchange exchange, SearchEngine engine, String path, ResponseCheck check) throws IOException {
         String name;
         try { name = parseDocumentName(exchange.getRequestURI().getRawQuery()); }
         catch (IllegalArgumentException invalidName) {
-            sendJson(exchange, 400, "{\"error\":\"Bad request: Invalid document name.\"}");
+            if (check.allowed()) { sendJson(exchange, 400, "{\"error\":\"Bad request: Invalid document name.\"}"); }
             return;
         }
         IndexedContent content = engine.findIndexedContent(name);
         if (content == null) {
-            sendJson(exchange, 404, "{\"error\":\"Document not found.\"}");
+            if (check.allowed()) { sendJson(exchange, 404, "{\"error\":\"Document not found.\"}"); }
             return;
         }
+        boolean text = "/document/text".equals(path);
+        boolean download = "/document/download".equals(path);
+        if (!text && !download && content.format() != DocumentFormat.TXT) {
+            if (check.allowed()) { sendJson(exchange, 415, "{\"error\":\"Use /document/text or /document/download for this format.\"}"); }
+            return;
+        }
+        byte[] body = text ? content.extractedText().getBytes(StandardCharsets.UTF_8) : content.copyOriginalBytes();
+        if (!check.allowed()) { return; }
         exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
-        if ("/document/text".equals(path)) {
+        if (text) {
             exchange.getResponseHeaders().set("Cache-Control", "no-store");
             exchange.getResponseHeaders().set("X-Extraction-Source", content.source().wireName());
-            sendBytes(exchange, content.extractedText().getBytes(StandardCharsets.UTF_8),
-                    DocumentFormat.TXT.originalMediaType());
-        } else if ("/document/download".equals(path)) {
+        } else if (download) {
             exchange.getResponseHeaders().set("Content-Disposition", attachmentFilename(content.document().getFilename()));
-            sendBytes(exchange, content.copyOriginalBytes(), content.format().originalMediaType());
-        } else if (content.format() == DocumentFormat.TXT) {
-            sendBytes(exchange, content.copyOriginalBytes(), content.format().originalMediaType());
-        } else {
-            sendJson(exchange, 415, "{\"error\":\"Use /document/text or /document/download for this format.\"}");
         }
+        sendBytes(exchange, body, text ? DocumentFormat.TXT.originalMediaType() : content.format().originalMediaType());
     }
 
     record Listener(HttpServer server, ThreadPoolExecutor workers) {

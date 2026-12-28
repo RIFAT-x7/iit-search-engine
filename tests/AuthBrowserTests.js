@@ -16,7 +16,9 @@ function check(condition, label) {
 
 function model({ page = true, identity = null } = {}) {
     const ids = ["signin-form", "account-username", "account-password", "auth-status", "account-session",
-        "administrator-navigation", "session-identity", "signout"];
+        "administrator-navigation", "reader-navigation", "session-identity", "signout", "account-management",
+        "account-management-form", "account-action", "managed-username", "managed-password", "managed-role",
+        "account-management-status", "managed-password-field", "managed-role-field"];
     const elements = Object.fromEntries(ids.map(id => [id, {
         hidden: true, value: "", textContent: "", listeners: {},
         addEventListener(type, listener) { this.listeners[type] = listener; }
@@ -49,6 +51,9 @@ function model({ page = true, identity = null } = {}) {
                 if (!user) { return respond(401, {}); }
                 user = null;
                 return respond(200, {});
+            }
+            if (path.startsWith("/admin/accounts")) {
+                return respond(200, { username: "fixture-reader", role: "READER", enabled: true });
             }
             return user ? respond(200, {}) : respond(401, {});
         },
@@ -97,6 +102,12 @@ async function run() {
     await settle();
     check(!reader.elements["account-session"].hidden && reader.elements["administrator-navigation"].hidden,
         "reader sees session identity without collection navigation");
+    check(reader.elements["reader-navigation"].hidden && reader.elements["account-management"].hidden,
+        "unmigrated reader has neither search nor account-management navigation");
+    const published = model({ identity: { username: "fixture-reader", role: "READER", collectionAvailable: true } });
+    await settle();
+    check(!published.elements["reader-navigation"].hidden && published.elements["administrator-navigation"].hidden
+        && published.elements["account-management"].hidden, "migrated reader sees only the reader navigation");
     reader.expire();
     reader.document.events.visibilitychange();
     await settle();
@@ -117,6 +128,19 @@ async function run() {
     await assert.rejects(request("//another-origin.example/login"));
     check(true, "session adapter rejects external URLs");
     check(!script.includes("innerHTML") && !script.includes("document.cookie"), "sign-in uses safe rendering and browser-owned cookies");
+    const manager = model({ identity: { username: "fixture-admin", role: "ADMINISTRATOR" } });
+    await settle();
+    const management = manager.elements;
+    check(!management["account-management"].hidden, "administrator receives browser account controls");
+    management["managed-username"].value = "fixture-reader";
+    management["account-action"].value = "create";
+    management["account-action"].listeners.change();
+    management["managed-password"].value = fixturePassword;
+    await management["account-management-form"].listeners.submit({ preventDefault() {} });
+    const create = manager.calls.at(-1);
+    check(create.path === "/admin/accounts" && create.method === "POST" && create.headers.get("X-IIT-CSRF") === csrf
+        && new URLSearchParams(create.body).get("password") === fixturePassword && management["managed-password"].value === "",
+        "account provisioning sends the password in the protected body and clears the field");
     console.log("Authentication browser: total passed: " + passed + "; total failed: 0");
 }
 

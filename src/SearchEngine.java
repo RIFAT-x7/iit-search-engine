@@ -22,11 +22,20 @@ import java.util.Set;
 public class SearchEngine {
     private final boolean managed;
     private final TextProcessor processor = new TextProcessor();
-    private volatile EngineState state = new EngineState(List.of(), new InvertedIndex(), Map.of());
+    private volatile EngineState state;
 
     public SearchEngine() { this(false); }
 
-    SearchEngine(boolean managed) { this.managed = managed; }
+    SearchEngine(boolean managed) {
+        this(managed, new EngineState(List.of(), new InvertedIndex(), Map.of()));
+    }
+
+    private SearchEngine(boolean managed, EngineState state) {
+        this.managed = managed;
+        this.state = state;
+    }
+
+    static SearchEngine captured(EngineState state) { return new SearchEngine(true, state); }
 
     // Only the builder mutates the candidate index, before publication.
     // Each content value owns its original bytes and shares the ordered metadata.
@@ -36,6 +45,7 @@ public class SearchEngine {
         private final List<String> vocabulary;
         private final Map<String, IndexedContent> indexedDocuments;
         private final DocumentOrganization organization;
+        private final EngineState reader;
 
         private EngineState(List<Document> documents, InvertedIndex index,
                             Map<String, IndexedContent> indexedDocuments) {
@@ -45,18 +55,21 @@ public class SearchEngine {
             // Preserve the existing null-name lookup behavior (a missing document).
             this.indexedDocuments = Collections.unmodifiableMap(new HashMap<>(indexedDocuments));
             this.organization = DocumentOrganization.EMPTY;
+            this.reader = null;
         }
 
-        private EngineState(EngineState source, DocumentOrganization organization) {
+        private EngineState(EngineState source, DocumentOrganization organization, EngineState reader) {
             documents = source.documents;
             index = source.index;
             vocabulary = source.vocabulary;
             indexedDocuments = source.indexedDocuments;
             this.organization = organization;
+            this.reader = reader;
         }
 
         DocumentOrganization organization() { return organization; }
-        EngineState withOrganization(DocumentOrganization next) { return new EngineState(this, next); }
+        EngineState withOrganization(DocumentOrganization next) { return new EngineState(this, next, null); }
+        EngineState reader() { return reader; }
 
         java.util.function.Predicate<Document> eligibility(String category) {
             if (category == null) { return document -> true; }
@@ -77,6 +90,7 @@ public class SearchEngine {
             throw new IOException("Symbolic-link collections are not allowed.");
         }
         Path collectionRoot = folder.toPath().toRealPath();
+        DocumentStore.requireUnprotectedIndexPath(collectionRoot);
         File[] files = folder.listFiles(file -> file.getName().toLowerCase(Locale.ROOT).endsWith(".txt"));
         if (files == null) {
             throw new IOException("Cannot read data folder. Run from the prototype folder.");
@@ -172,6 +186,28 @@ public class SearchEngine {
 
     EngineState snapshot() { return state; }
     void publish(EngineState candidate) { state = candidate; }
+
+    /** Materialize reader vocabulary and postings from the allowed canonical payloads only. */
+    EngineState withReaderView(EngineState administrator) throws IOException {
+        var organization = administrator.organization();
+        if (!organization.visibilityEnabled()) { return administrator; }
+        var projected = organization.readerOrganization();
+        var granted = organization.readerVisible();
+        var previous = state.reader();
+        EngineState reader;
+        if (previous != null && previous.names().equals(granted) && previous.organization().equals(projected)
+                && granted.stream().allMatch(name -> administrator.find(name).sharesPayload(previous.find(name)))) {
+            reader = previous;
+        } else {
+            var candidate = new Candidate();
+            for (Document document : administrator.documents) {
+                String name = document.getFilename();
+                if (granted.contains(name)) { candidate.add(administrator.find(name), Integer.MAX_VALUE); }
+            }
+            reader = candidate.finish().withOrganization(projected);
+        }
+        return new EngineState(administrator, organization, reader);
+    }
 
     // Exact filename lookup within one published generation.
     IndexedContent findIndexedContent(String exactName) {

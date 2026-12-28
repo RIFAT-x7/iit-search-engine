@@ -61,6 +61,19 @@
                         <input id="rename-target" type="text" maxlength="255">
                         <button type="button" id="rename-document">Rename document</button>
                     </form>
+                    <section id="visibility-panel" hidden aria-labelledby="visibility-heading">
+                        <h3 id="visibility-heading">Document visibility</h3>
+                        <p id="visibility-status" role="status"></p>
+                        <button type="button" id="enable-visibility">Enable reader access</button>
+                        <div id="visibility-editor" hidden>
+                            <label for="document-visibility">Visibility of selected document</label>
+                            <select id="document-visibility">
+                                <option value="ADMIN_ONLY">Administrators only</option>
+                                <option value="READER_VISIBLE">Visible to readers</option>
+                            </select>
+                            <button type="button" id="save-visibility">Publish visibility</button>
+                        </div>
+                    </section>
                     <label for="inventory-category">Show documents in</label>
                     <select id="inventory-category"></select>
                 </fieldset>

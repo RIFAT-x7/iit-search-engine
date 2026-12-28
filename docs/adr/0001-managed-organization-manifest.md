@@ -10,6 +10,8 @@ The managed store holds visible originals beside private Bijoy settings. Filenam
 
 Use a separate `.iit-store/organization` manifest. It holds a bounded, immutable map of category IDs to labels and sparse filename-to-category/tag entries. Use a fixed `uncategorized` ID and generated UUIDs for editable categories. Absence of a manifest or a document entry gives the default. The reader validates the header, version, counts, labels and references. See the Phase 9D record for recovery of a malformed file or a collection changed outside the store.
 
+These defaults describe the legacy format. For protected collections, version 4 adds explicit reader grants, a protection marker and fail-closed startup. An absent grant is administrator-only. [Document visibility](0008-document-visibility-and-retrieval.md)
+
 The collection lock serializes writers. Replacing a forced staging file atomically commits metadata-only changes. Attach the new metadata to the same immutable generation as the existing index. Reuse the index, its normalized vocabulary, originals and extracted text. Readers capture one generation per request. Independently issued requests can observe different generations.
 
 Organization edits leave the originals and existing Bijoy settings intact. Older executables may reject the new private entries. Keep a full backup from before organization edits when retaining the option to revert.

@@ -10,10 +10,11 @@ let passed = 0;
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const file = (name = "notice.txt", size = 40) => ({ name, size });
 
-function client(mode = "managed") {
+function client(mode = "managed", authenticated = false) {
     const limits = mode === "managed" ? "1048576,1048576,1048576,1048576" : "1048576,1048576,5242880,1048576";
     const document = { activeElement: null, body: { dataset: { collectionMode: mode,
         uploadLimits: limits + (mode?.endsWith("-ocr") ? ",1048576,1048576" : "") } } };
+    if (authenticated) { document.body.dataset.httpsAuth = "true"; }
     function element(tag = "div") {
         return {
             tagName: tag, children: [], listeners: {}, attributes: {}, dataset: {}, hidden: false, disabled: false,
@@ -63,6 +64,7 @@ function client(mode = "managed") {
         clearTimeout(id) { timers.delete(id); },
         fetch(url, options) { return new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })); }
     };
+    if (authenticated) { context.window.IitAuth = { request: context.fetch }; }
     for (const forbidden of ["localStorage", "sessionStorage", "indexedDB", "console"]) {
         Object.defineProperty(context, forbidden, { get() { throw new Error("Forbidden credential sink: " + forbidden); } });
     }
@@ -98,6 +100,46 @@ async function completeChange(page, pending, index, method, name, names) {
 }
 
 async function main() {
+    await test("HTTPS visibility migration requires confirmation and refreshes the publication state", async () => {
+        const page = client("managed", true);
+        const inventory = { documents: ["notice.txt"], organization: {
+            categories: [{ id: "uncategorized", name: "Uncategorized", count: 1 }],
+            rows: [{ name: "notice.txt", category: "uncategorized", tags: [] }],
+            total: 1, originalBytes: 40, formats: { TXT: 1 }, sources: { NATIVE: 1 }
+        } };
+        page.respond(0, inventory);
+        await tick();
+        assert.equal(page.get("visibility-panel").hidden, false);
+        assert.match(page.get("visibility-status").textContent, /Back up/);
+        page.confirm(false);
+        page.get("enable-visibility").click();
+        assert.equal(page.requests.length, 1);
+        page.confirm(true);
+        const migration = page.get("enable-visibility").click();
+        const update = page.requests[1];
+        assert.equal(update.url, "/admin/organization");
+        assert.equal(update.options.body.get("confirm"), "publish-existing");
+        assert.equal(update.options.body.get("action"), "enable-visibility");
+        page.respond(1, { status: "saved" });
+        await tick();
+        inventory.organization.visibilityEnabled = true;
+        inventory.organization.rows[0].visibility = "READER_VISIBLE";
+        page.respond(2, inventory);
+        await migration;
+        assert.equal(page.get("enable-visibility").hidden, true);
+        assert.equal(page.get("document-visibility").value, "READER_VISIBLE");
+        assert.match(page.get("admin-status").textContent, /Reader access enabled/);
+        page.get("document-visibility").value = "ADMIN_ONLY";
+        const revoke = page.get("save-visibility").click();
+        assert.equal(page.requests[3].options.body.get("visibility"), "ADMIN_ONLY");
+        assert.equal(page.requests[3].options.body.get("name"), "notice.txt");
+        page.respond(3, { status: "saved" });
+        await tick();
+        inventory.organization.rows[0].visibility = "ADMIN_ONLY";
+        page.respond(4, inventory);
+        await revoke;
+        assert.match(page.get("document-inventory").textContent, /Administrators only/);
+    });
     await test("Organization dashboard and editing use text content and the local bearer token", async () => {
         const page = client();
         page.get("admin-token").value = TOKEN;
