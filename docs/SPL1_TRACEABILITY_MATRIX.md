@@ -11,8 +11,8 @@ Phase 9D implementation for R01–R05 and R13–R14 is locally completed. The st
 | SPL1-R03 | `DocumentOrganization.Entry`, `OrganizationManifest` | `DocumentOrganizationTests`. Edit multiple Unicode tags under one category and reopen. |
 | SPL1-R04 | `SearchEngine`, `ClassicalRetrieval`, `app.js`, `reader.js` | `DocumentOrganizationTests`, `AdminHttpTests`, `BrowserClientTests.js`. Compare All, one and empty category, including lower global rank under Top 1. |
 | SPL1-R05 | Implicit legacy default in `DocumentOrganization`, initialization and digest verification in `DocumentStore` and `OrganizationManifest` | `DocumentOrganizationTests`. Verify legacy defaults, manifest or marker loss, one-byte category and tag changes, interrupted publication and restoration of matching metadata. Real OCR test opens a preexisting PNG. |
-| SPL1-R06 | Phase 9E | Sign in with both account types and verify session lifecycle, logout and failed authentication. |
-| SPL1-R07 | Phase 9E | Administrator provisions, changes and disables a reader. Verify access after disablement. |
+| SPL1-R06 | `AccountStore`, `PasswordHasher`, `AuthenticationService`, `SessionService` | `AuthenticationFoundationTests` verifies both account types, session lifecycle, logout and generic failure. Browser sign-in and HTTP session acceptance are pending. |
+| SPL1-R07 | `AccountBootstrap`, `AccountManagementService` | `AuthenticationFoundationTests` verifies bootstrap, reader provisioning, role and password changes, disablement and revision-based revocation. Administrator UI acceptance is pending. |
 | SPL1-R08 | Phase 9E | Reader can retrieve permitted documents. Verify all mutation routes deny the reader. |
 | SPL1-R09 | Phase 9E | Test direct requests, retrieval, matched terms, snippets, previews, downloads and statistical disclosure using both roles. |
 | SPL1-R10 | Phase 9E and 10B | Authorized LAN administrator completes a mutation over verified HTTPS. Other roles and absent credentials are rejected. |

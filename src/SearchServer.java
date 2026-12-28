@@ -1,5 +1,6 @@
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import auth.AccountStore;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -32,6 +33,9 @@ public class SearchServer {
             System.err.println(LAN_USAGE);
             if (failure instanceof OrganizationManifest.RecoveryException recovery) {
                 System.err.println(recovery.getMessage());
+            }
+            if (failure instanceof AccountStorageStartupException) {
+                System.err.println("Account storage validation failed. Follow the account backup and recovery guide.");
             }
             if (failure instanceof DocumentExtractionException extraction
                     && extraction.reason().name().startsWith("OCR_")) {
@@ -71,7 +75,14 @@ public class SearchServer {
         boolean mixed = bijoyDoc || lan != null || "data/managed-mixed".equals(collection);
         boolean managed = mixed || "data/managed".equals(collection);
         String token = managed ? System.getenv("IIT_SEARCH_ADMIN_TOKEN") : null;
-        if (managed) { AdminDocumentHandler.validateToken(token); }
+        if (managed) {
+            AdminDocumentHandler.validateToken(token);
+            try {
+                AccountStore.validateIfPresent(Path.of("."));
+            } catch (IOException invalidStorage) {
+                throw new AccountStorageStartupException(invalidStorage);
+            }
+        }
         // JDK 25 HTTP-server limits: close rejected bodies without draining them,
         // and prevent stalled clients from retaining workers indefinitely.
         System.setProperty("sun.net.httpserver.drainAmount", "0");
@@ -160,6 +171,12 @@ public class SearchServer {
                 try { worker.close(); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
             }
             throw failure;
+        }
+    }
+
+    private static final class AccountStorageStartupException extends IOException {
+        AccountStorageStartupException(IOException cause) {
+            super(cause);
         }
     }
 

@@ -23,3 +23,7 @@ Thumbs.db
 /data/managed-mixed/
 /data/managed-bijoy-doc/
 /data/lan-demo/
+
+# Installation-level account database, journals and bootstrap marker
+/.iit-auth/
+/.iit-auth-initialized

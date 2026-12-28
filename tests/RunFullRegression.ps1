@@ -85,6 +85,10 @@ try {
     $appPath = Resolve-HttpTestClassPath $repoRoot "target\classes;$dependencies"
     $testPath = Resolve-HttpTestClassPath $repoRoot "target\test-classes;$appPath"
     $temp = (New-Item -ItemType Directory -Path (Join-Path $target 'regression-temp')).FullName
+    Write-Host 'Java suite auth.AuthenticationFoundationTests'
+    & $java --enable-native-access=ALL-UNNAMED "-Djava.io.tmpdir=$temp" "-Dorg.sqlite.tmpdir=$target" `
+        -cp $testPath auth.AuthenticationFoundationTests
+    if ($LASTEXITCODE -ne 0) { throw 'Java suite failed: auth.AuthenticationFoundationTests' }
     & $node (Join-Path $PSScriptRoot 'TokenizerParity.js') $java $testPath
     if ($LASTEXITCODE -ne 0) { throw 'JavaScript/Java tokenizer parity failed' }
     foreach ($suite in 'BaselineTests', 'PositionalIndexTests', 'UnicodeRetrievalTests', 'PhraseSearchTests', 'BooleanSearchTests',

@@ -19,7 +19,9 @@ The historical midterm feedback is student-reported. The student separately repo
 | Phase 10C | Final regression, reproducible delivery and academic release | Verify the packaged launcher and setup, freeze the tested academic release and reconcile all acceptance records. |
 | Final assessment | Presentation, viva and skill examination | Rehearse the primary workflow, prepare supporting demonstrations and explain architecture, OOP, algorithms, complexity and evidence. |
 
-Phase 9E is the next functional milestone. Phase 10A refines the approved professional interface with these specific interactions:
+Phase 9E is in progress. Phase 9E.1 and 9E.2 implement the SQLite and Argon2id foundation. The next stage is verified HTTPS listener and certificate handling. Secure browser sign-in, role enforcement across HTTP endpoints and document visibility still need implementation and acceptance. [Phase 9E foundation](PHASE_9E_AUTH_FOUNDATION.md)
+
+Phase 10A refines the approved professional interface with these specific interactions:
 
 - Partition administration into clear feature sections.
 - Keep validation and error feedback visible while scrolling or provide suitable inline or toast feedback.

@@ -14,6 +14,11 @@ Retrieval (IR), with custom Java code for preprocessing, indexing, matching,
 and ranking. The aim is to understand these algorithms and eventually apply
 them to public or supervisor-authorized IIT documents.
 
+Phase 9E.1 and 9E.2 add a local SQLite account store, Argon2id password hashing,
+an interactive bootstrap CLI and Java account and session services. Managed
+startup verifies initialized account storage before opening listeners. Browser
+sign-in and HTTPS remain pending. [Setup, backup and recovery](docs/PHASE_9E_AUTH_FOUNDATION.md)
+
 The current browser and HTTP JSON API support ranked keyword search with optional
 optimized Top-K selection, exact phrase retrieval, explicit Boolean AND/OR,
 and bounded Fuzzy, Prefix and Substring search. Documents have source previews,
