@@ -98,6 +98,11 @@ final class LanHttpTests {
                 }
             }
             check("LAN denies every Bijoy administrative route and method", true);
+            check("LAN denies organization mutations and dashboards, with public category choices only",
+                    call(lan, "/admin/organization", "POST", null, null, TOKEN, lan).statusCode() == 404
+                            && call(lan, ADMIN + "?organization=1", "GET", null, null, TOKEN, lan).statusCode() == 404
+                            && text(get(lan, "/categories")).contains("Uncategorized")
+                            && !text(get(lan, "/categories")).contains("\"count\""));
             check("LAN public resources are GET-only",
                     call(lan, "/search?q=lantern", "POST", txt, "text/plain", null, null).statusCode() == 405);
             byte[] png = OcrTests.image("png", 30, 30);

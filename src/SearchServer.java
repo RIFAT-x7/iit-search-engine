@@ -30,6 +30,9 @@ public class SearchServer {
             System.err.println("Server startup failed. Check arguments, managed token/storage, web assets and listener ports.");
             System.err.println(USAGE);
             System.err.println(LAN_USAGE);
+            if (failure instanceof OrganizationManifest.RecoveryException recovery) {
+                System.err.println(recovery.getMessage());
+            }
             if (failure instanceof DocumentExtractionException extraction
                     && extraction.reason().name().startsWith("OCR_")) {
                 System.err.println(extraction.getMessage());
@@ -173,7 +176,8 @@ public class SearchServer {
                         || "/document/text".equals(path);
                 BrowserAsset asset = assets.get(path);
                 // Context matching uses prefixes, so accept only exact route paths.
-                if (asset == null && !"/health".equals(path) && !"/search".equals(path) && !documentRoute) {
+                if (asset == null && !"/health".equals(path) && !"/search".equals(path)
+                        && !"/categories".equals(path) && !documentRoute) {
                     exchange.sendResponseHeaders(404, -1);
                 } else if (!"GET".equals(exchange.getRequestMethod())) {
                     exchange.getResponseHeaders().set("Allow", "GET");
@@ -187,6 +191,10 @@ public class SearchServer {
                     sendResponse(exchange, 200, asset.content(), asset.mediaType());
                 } else if ("/health".equals(path)) {
                     sendText(exchange, 200, "OK");
+                } else if ("/categories".equals(path)) {
+                    exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                    sendJson(exchange, 200, "{\"categories\":"
+                            + OrganizationHttp.categories(engine.snapshot().organization()) + "}");
                 } else if (documentRoute) {
                     sendDocument(exchange, engine, path);
                 } else {
@@ -194,17 +202,17 @@ public class SearchServer {
                         SearchRequest request = parseQuery(exchange.getRequestURI().getRawQuery());
                         if ("phrase".equals(request.mode())) {
                             sendJson(exchange, 200, documentJson(request.query(), request.mode(),
-                                    engine.searchPhrase(request.query())));
+                                    engine.searchPhrase(request.query(), request.category())));
                         } else if ("boolean".equals(request.mode())) {
                             sendJson(exchange, 200, documentJson(request.query(), request.mode(),
-                                    engine.searchBoolean(request.query())));
+                                    engine.searchBoolean(request.query(), request.category())));
                         } else if (request.classicalMode() != null) {
                             sendJson(exchange, 200, classicalJson(request,
-                                    engine.searchClassical(request.query(), request.classicalMode(), request.k()).hits()));
+                                    engine.searchClassical(request.query(), request.classicalMode(), request.k(), request.category()).hits()));
                         } else {
                             sendJson(exchange, 200, searchJson(request.query(),
-                                    request.k() == null ? engine.search(request.query())
-                                            : engine.searchTopK(request.query(), request.k())));
+                                    request.k() == null ? engine.search(request.query(), request.category())
+                                            : engine.searchTopK(request.query(), request.k(), request.category())));
                         }
                     } catch (IllegalArgumentException invalidQuery) {
                         sendJson(exchange, 400, "{\"error\":"
@@ -364,7 +372,8 @@ public class SearchServer {
     }
 
     // A null limit requests the full result set.
-    private record SearchRequest(String query, String mode, Integer k, ClassicalRetrieval.Mode classicalMode) { }
+    private record SearchRequest(String query, String mode, Integer k, ClassicalRetrieval.Mode classicalMode,
+                                 String category) { }
 
     static String parseDocumentName(String rawQuery) {
         if (rawQuery == null) { throw new IllegalArgumentException(); }
@@ -417,6 +426,7 @@ public class SearchServer {
         String query = null;
         String mode = null;
         String kValue = null;
+        String category = null;
         // Split before decoding so an encoded '&' remains part of a value.
         for (String parameter : rawQuery.split("&", -1)) {
             int separator = parameter.indexOf('=');
@@ -440,6 +450,9 @@ public class SearchServer {
                     throw new IllegalArgumentException("Duplicate k parameter.");
                 }
                 kValue = value;
+            } else if ("category".equals(name)) {
+                if (category != null) { throw new IllegalArgumentException("Duplicate category parameter."); }
+                category = value;
             }
         }
         if (query == null || query.isBlank()) {
@@ -459,7 +472,7 @@ public class SearchServer {
             }
             k = parseK(kValue);
         }
-        return new SearchRequest(query, mode, k, classical);
+        return new SearchRequest(query, mode, k, classical, "".equals(category) ? null : category);
     }
 
     private static int parseK(String value) {
@@ -485,7 +498,7 @@ public class SearchServer {
         }
     }
 
-    private static String decodeParameter(String encoded) {
+    static String decodeParameter(String encoded) {
         byte[] input = encoded.getBytes(StandardCharsets.UTF_8);
         ByteArrayOutputStream decoded = new ByteArrayOutputStream();
         for (int i = 0; i < input.length; i++) {

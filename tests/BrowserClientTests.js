@@ -37,7 +37,7 @@ function element(tagName = "div", ownerDocument = null) {
     };
 }
 
-function client(mode = "default") {
+function client(mode = "default", categoryControls = false) {
     const document = { activeElement: null, body: { dataset: { collectionMode: mode } } };
     const form = element();
     const query = element();
@@ -71,6 +71,9 @@ function client(mode = "default") {
         "keyword-limit": keywordLimit, "raw-query": rawQuery, "advanced-search": advanced,
         "advanced-groups": groupList, "add-or-group": addGroup,
         "advanced-preview": preview, "advanced-validation": validation };
+    if (categoryControls) {
+        for (const id of ["search-category", "category-controls", "category-status"]) { elements[id] = element(); }
+    }
     document.getElementById = id => elements[id];
     document.createElement = tag => element(tag, document);
     document.createTextNode = text => { const node = element("#text", document); node.textContent = text; return node; };
@@ -149,6 +152,31 @@ async function test(name, check) {
 }
 
 async function main() {
+    await test("LAN category selector escapes names and carries the filter to search and the reader", async () => {
+        const page = client("lan-read", true);
+        assert.equal(page.requests[0].url, "/categories");
+        page.respond(0, { categories: [{ id: "test", name: "<label> পাঠাগার" }] });
+        await new Promise(resolve => setImmediate(resolve));
+        const select = page.document.getElementById("search-category");
+        assert.equal(select.children[0].textContent, "<label> পাঠাগার");
+        select.value = "test";
+        select.listeners.change();
+        page.mode("prefix");
+        const pending = page.submit("har");
+        assert.equal(new URL(page.requests[1].url, "http://localhost").searchParams.get("category"), "test");
+        page.respond(1, { results: [{ filename: "mixed.txt", score: 4, matchedTerms: ["harbor"] }] });
+        await pending;
+        assert.equal(new URL(page.list.children[0].children[0].attributes.href, "http://localhost")
+            .searchParams.get("category"), "test");
+        await page.previewResponse(0, "Harbor");
+        assert.equal(page.excerpt().children.find(node => node.tagName === "mark").textContent, "Harbor");
+        select.value = "";
+        select.listeners.change();
+        const unfiltered = page.submit("har");
+        assert.equal(new URL(page.requests[2].url, "http://localhost").searchParams.has("category"), false);
+        page.respond(2, { results: [] });
+        await unfiltered;
+    });
     await test("All classical modes submit explicitly with Top-K and use server-selected source tokens", async () => {
         for (const mode of ["fuzzy", "prefix", "substring"]) {
             const page = client("lan-read");

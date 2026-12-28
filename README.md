@@ -1446,3 +1446,5 @@ remains the master inventory and historical commitment record. Phase 7G is close
   local and opt-in trusted-LAN academic prototype.
 
 Phase 9B is locally closed after student-reported acceptance. Phase 9C adds optional offline OCR for PNG, JPEG and scanned PDF pages in mixed managed modes. The reader labels recognized text, and downloads preserve the original. The student reports all 36 manual acceptance checks passed. The final offline regression passed 1,169 checks, with 30 more in a separate LAN HTTP suite; current-build physical LAN browser acceptance remains pending. Dedicated legacy Bijoy PDF recovery is planned after SPL-1. [Phase 9C setup and acceptance](docs/PHASE_9C_OFFLINE_OCR.md)
+
+Phase 9D adds local management of flat categories and document tags, a collection dashboard, same-format managed rename, and category filtering across all six search modes. Existing documents start in Uncategorized. The student reported 48 of 48 browser checks passed before the Phase 9D.1 manifest recovery remediation. [Phase 9D guide and checklist](docs/PHASE_9D_DOCUMENT_ORGANIZATION.md)

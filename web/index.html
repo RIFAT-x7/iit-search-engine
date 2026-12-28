@@ -74,6 +74,11 @@
                     </div>
                     <button type="submit" class="button-primary"><span>Search</span><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
                 </div>
+                <div id="category-controls" class="keyword-limit-control" hidden>
+                    <label for="search-category">Category</label>
+                    <select id="search-category"><option value="">All categories</option></select>
+                    <span id="category-status" role="status"></span>
+                </div>
                 <p id="search-help" class="search-help">Basic mode matches any searchable term. Phrase mode requires consecutive words after normalization.</p>
                 <details class="syntax-help"><summary>About search modes and result limits</summary>
                     <p>Fuzzy, Prefix and Substring require every searchable query word to match. Fuzzy words shorter than four Unicode

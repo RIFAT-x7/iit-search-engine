@@ -25,6 +25,7 @@
     let token = null, unlocked = false, busy = false, generation = 0, controller = null;
     let names = [], inventoryReady = false, target = null, uncertain = false, pendingMutation = false;
     let actionButtons = [];
+    let organization = null;
     let bijoySession = null;
     let bijoyDiscovering = false;
     let discoveryReservation = null;
@@ -73,6 +74,7 @@
         const blocked = !collection.managed || busy || !unlocked || !inventoryReady || uncertain || bijoySession !== null || batch !== null;
         uploadControls.disabled = blocked;
         replaceControls.disabled = blocked;
+        byId("organization-controls").disabled = blocked || !organization;
         const reviewBlocked = busy || !bijoySession || uncertain || !inventoryReady;
         for (const checkbox of byId("bijoy-groups").querySelectorAll("input")) { checkbox.disabled = reviewBlocked; }
         for (const id of ["bijoy-mode", "bijoy-preview", "bijoy-select-all", "bijoy-clear-all"]) {
@@ -134,6 +136,11 @@
         busy = false;
         pendingMutation = false;
         names = [];
+        organization = null;
+        byId("organization-panel").hidden = true;
+        for (const id of ["organization-document", "manage-category", "document-category", "inventory-category",
+            "category-summary", "organization-summary"]) { byId(id).replaceChildren(); }
+        for (const id of ["category-label", "document-tags", "rename-target"]) { byId(id).value = ""; }
         actionButtons = [];
         inventoryReady = false;
         inventory.replaceChildren();
@@ -222,7 +229,7 @@
         return "Discovery failed. Check the document and try again.";
     }
     async function send(method, filename, file) {
-        const url = "/admin/documents" + (filename === undefined ? "" : "?" + new URLSearchParams({ name: filename }));
+        const url = "/admin/documents" + (filename === undefined ? "?organization=1" : "?" + new URLSearchParams({ name: filename }));
         const options = { method, headers: { Authorization: "Bearer " + token }, signal: controller.signal,
             cache: "no-store", credentials: "omit", redirect: "error" };
         if (method === "POST" || method === "PUT") {
@@ -248,11 +255,22 @@
     function render(data) {
         names = data.documents.slice().sort();
         inventoryReady = true;
+        organization = data.organization || null;
+        renderOrganization();
+        renderInventory();
+        cancelReplacement();
+        controls();
+    }
+    function renderInventory() {
         inventory.replaceChildren();
         actionButtons = [];
-        count.textContent = names.length + " managed document" + (names.length === 1 ? "" : "s") + ". Sorted by filename.";
-        byId("inventory-empty").hidden = names.length !== 0;
-        for (const name of names) {
+        const category = byId("inventory-category").value;
+        const rows = new Map((organization?.rows || []).map(row => [row.name, row]));
+        const categories = new Map((organization?.categories || []).map(item => [item.id, item.name]));
+        const visible = category ? names.filter(name => rows.get(name)?.category === category) : names;
+        count.textContent = visible.length + " managed document" + (visible.length === 1 ? "" : "s") + ". Sorted by filename.";
+        byId("inventory-empty").hidden = visible.length !== 0;
+        for (const name of visible) {
             const item = document.createElement("li"), label = document.createElement("strong");
             label.className = "inventory-name";
             label.textContent = name;
@@ -283,10 +301,88 @@
             }
             item.appendChild(label);
             item.appendChild(actions);
+            const row = rows.get(name);
+            if (row) {
+                const details = document.createElement("p");
+                details.textContent = categories.get(row.category) + (row.tags.length ? " · Tags: " + row.tags.join(", ") : "");
+                item.appendChild(details);
+            }
             inventory.appendChild(item);
         }
-        cancelReplacement();
-        controls();
+    }
+    function choicesFor(id, options) {
+        const select = byId(id), previous = select.value;
+        select.replaceChildren();
+        for (const [value, label] of options) {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = label;
+            select.appendChild(option);
+        }
+        select.value = options.some(([value]) => value === previous) ? previous : options[0]?.[0] || "";
+    }
+    function loadDocumentOrganization() {
+        const row = organization?.rows.find(item => item.name === byId("organization-document").value);
+        byId("document-category").value = row?.category || "uncategorized";
+        byId("document-tags").value = row?.tags.join("\n") || "";
+        byId("rename-target").value = row?.name || "";
+    }
+    function renderOrganization() {
+        byId("organization-panel").hidden = !organization;
+        if (!organization) { return; }
+        const parts = counts => Object.entries(counts).map(([name, count]) => name + " " + count).join(", ");
+        byId("organization-summary").textContent = organization.total + " documents · "
+            + organization.originalBytes.toLocaleString("en-US") + " original bytes"
+            + (organization.total ? " · Formats: " + parts(organization.formats) + " · Text sources: " + parts(organization.sources) : "");
+        const summary = byId("category-summary");
+        summary.replaceChildren();
+        const categories = organization.categories.map(({ id, name, count }) => {
+            const item = document.createElement("li");
+            item.textContent = name + " (" + count + ")";
+            summary.appendChild(item);
+            return [id, name];
+        });
+        choicesFor("manage-category", categories.filter(([id]) => id !== "uncategorized"));
+        choicesFor("document-category", categories);
+        choicesFor("inventory-category", [["", "All categories"], ...categories]);
+        choicesFor("organization-document", organization.rows.map(row => [row.name, row.name]));
+        loadDocumentOrganization();
+    }
+    async function saveOrganization(action, fields, tags = []) {
+        if (!canChange() || !organization) { return; }
+        const body = new URLSearchParams({ action, ...fields });
+        for (const tag of tags) { body.append("tag", tag); }
+        const operation = begin("Saving collection organization…");
+        pendingMutation = true;
+        let confirmed = "";
+        try {
+            const response = await fetch("/admin/organization", { method: "POST",
+                headers: { Authorization: "Bearer " + token }, body, cache: "no-store",
+                credentials: "omit", redirect: "error", signal: controller.signal });
+            if (operation.id !== generation) { return; }
+            if (!response.ok) {
+                if ([400, 404, 409, 413, 415].includes(response.status)) {
+                    pendingMutation = false;
+                    const feedback = await response.json();
+                    if (operation.id === generation) { message(feedback.error || "Organization change rejected.", "error"); }
+                    return;
+                }
+                throw new HttpFailure(response.status);
+            }
+            if ((await response.json()).status !== "saved") { throw new Error("Unconfirmed organization update"); }
+            if (operation.id !== generation) { return; }
+            pendingMutation = false;
+            confirmed = "Organization saved.";
+            if (action === "create-category" || action === "rename-category") { byId("category-label").value = ""; }
+            const data = await send("GET");
+            if (operation.id !== generation) { return; }
+            render(data);
+            message(confirmed, "success");
+        } catch (error) {
+            if (operation.id === generation) { failure(error, pendingMutation, confirmed); }
+        } finally {
+            finish(operation);
+        }
     }
     function documentLink(name, label, href) {
         const link = document.createElement("a");
@@ -808,6 +904,23 @@
         if (!window.confirm('Delete "' + name + '"? It will be removed from the collection and search results.')) { return; }
         await mutate("DELETE", name);
     }
+    byId("inventory-category").addEventListener("change", () => { renderInventory(); controls(); });
+    byId("organization-document").addEventListener("change", loadDocumentOrganization);
+    byId("category-form").addEventListener("submit", event => {
+        event.preventDefault();
+        return saveOrganization("create-category", { label: byId("category-label").value });
+    });
+    byId("rename-category").addEventListener("click", () => saveOrganization("rename-category",
+        { category: byId("manage-category").value, label: byId("category-label").value }));
+    byId("delete-category").addEventListener("click", () => saveOrganization("delete-category",
+        { category: byId("manage-category").value }));
+    byId("organization-form").addEventListener("submit", event => {
+        event.preventDefault();
+        return saveOrganization("assign", { name: byId("organization-document").value,
+            category: byId("document-category").value }, byId("document-tags").value.split(/\r?\n/).filter(tag => tag.trim()));
+    });
+    byId("rename-document").addEventListener("click", () => saveOrganization("rename-document",
+        { name: byId("organization-document").value, target: byId("rename-target").value }));
     byId("unlock-form").addEventListener("submit", async event => {
         event.preventDefault();
         if (!collection.managed || busy || unlocked) { return; }

@@ -4,7 +4,7 @@ This track has priority until the academic final is completed. Semester theory e
 
 [Master inventory and history](../PLANNED_FEATURES.md) | [Post-SPL roadmap](POST_SPL_PRODUCT_ROADMAP.md) | [Known limitations](KNOWN_LIMITATIONS.md)
 
-The historical midterm feedback is student-reported. The student separately reports that basic fuzzy retrieval was a supervisor requirement and partial/substring retrieval was planned. The exact final supervisor scope, especially accounts and access control, remains to be confirmed. This sequence records student-approved planning and does not authorize implementation by itself.
+The historical midterm feedback is student-reported. The student separately reports that basic fuzzy retrieval was a supervisor requirement and partial/substring retrieval was planned. The completed student questionnaire establishes the current academic baseline. Subsequent phases require their own implementation authorization. [Scope decisions](SPL1_SCOPE_DECISIONS.md)
 
 | Order and priority | Feature and status | Acceptance and dependencies |
 | --- | --- | --- |
@@ -12,14 +12,26 @@ The historical midterm feedback is student-reported. The student separately repo
 | B — Core | Phase 9A bounded fuzzy, prefix and substring retrieval locally closed. Fuzzy is a student-reported supervisor requirement. | Java algorithms cover English and Unicode Bangla, bounded expansion, ranking, snippets and Top-K. Automated tests and synthetic evaluation are recorded. The student reports all 15 browser acceptance checks passed. [Phase 9A guide](PHASE_9A_CLASSICAL_RETRIEVAL.md) |
 | C — Core | Phase 9B representative native Bangla PDF fidelity locally closed | Student reports all 23 browser checks passed. Selected Unicode Bangla and mixed-language PDF cases are evaluated. Legacy-font and incomplete mapping limits remain. [Phase 9B record](PHASE_9B_BANGLA_PDF_FIDELITY.md) |
 | C — Core | Phase 9C bounded OCR and image/scanned-PDF ingestion locally closed, student acceptance reported passed | Optional offline Tesseract supports printed English/Bangla on eligible pages, with original-byte downloads and bounded extraction. [Phase 9C record](PHASE_9C_OFFLINE_OCR.md) |
-| D — Core, scope decision | Document organization and controlled access planned | Support title/filename retrieval, basic metadata/date filtering, functional accounts, sessions, roles and access control within confirmed academic scope. Verify direct endpoints and UI. Student and supervisor must confirm roles, visibility and storage requirements. |
-| E — Core integration | Current-build physical LAN demonstration pending | Demonstrate end-to-end with authorized documents and bilingual queries. Record actual hosts, original download checks and shutdown. Historical Phase 8A three-device acceptance was student-reported. Confirm safe demonstration exposure. |
-| F — After functionality | Consolidated academic UI/UX polishing planned | Replace verbose upload-limit paragraphs and exact byte counts with compact MB-style labels or bullets while retaining precise internal bounds. Investigate the generic 251st-document resource-limit message and provide accurate, actionable collection-count feedback. Preserve accessibility, validation and security. Review instructions, labels, responsive layout, search, reader and management. Obtain student acceptance. |
-| G — Final | Final verification and academic release planned | Complete regression and representative benchmarks, establish a stable Git release checkpoint, finish technical documentation and learning records, explain architecture, OOP, algorithms and complexity, and prepare presentation, demonstration, viva and skill exam. |
+| Phase 9D | Document organization and persistent metadata, locally completed | Flat categories, tags, filtered retrieval, rename and dashboard are implemented. The student reported 48 of 48 checks on the pre-remediation build. Phase 9D.1 and 9D.2 address manifest recovery and content integrity. |
+| Phase 9E | Accounts, authorization and verified HTTPS LAN administration | Administrator-created readers, sessions, role and per-document visibility checks, authenticated readers, HTTPS LAN administration. Verify observable behavior and every direct endpoint. |
+| Phase 10A | Consolidated professional UI/UX and feasible PDF/image original preview | Review responsive layout, accessibility and instructions. Use compact MB-style upload labels and accurate collection-limit feedback while preserving internal bounds. Integrate preview with authorization. |
+| Phase 10B | Integrated physical LAN and security acceptance | Use authorized documents and bilingual queries across real devices. Record trust, sign-in, role separation, downloads and shutdown. Historical Phase 8A three-device acceptance remains student-reported. |
+| Phase 10C | Final regression, reproducible delivery and academic release | Verify the packaged launcher and setup, freeze the tested academic release and reconcile all acceptance records. |
+| Final assessment | Presentation, viva and skill examination | Rehearse the primary workflow, prepare supporting demonstrations and explain architecture, OOP, algorithms, complexity and evidence. |
+
+Phase 9E is the next functional milestone. Phase 10A refines the approved professional interface with these specific interactions:
+
+- Partition administration into clear feature sections.
+- Keep validation and error feedback visible while scrolling or provide suitable inline or toast feedback.
+- Confirm destructive and sensitive operations.
+- Add polished hover states, transitions and tasteful animations.
+- Make long document selectors searchable or filterable.
+- Present existing statistics with attractive cards, charts and category, format and extraction visualizations.
+- Maintain cohesive design, responsive behavior and accessibility.
 
 Accepted functionality remains the baseline. Academic release can be complete while the institutional product backlog remains open. If the confirmed schedule is insufficient, the student and supervisor decide scope and priorities.
 
 
 Modern XLSX and legacy XLS spreadsheet ingestion are assigned to the post-SPL product track and excluded from the current academic final scope.
 
-Document organization and controlled access is the next planned academic development package, subject to confirming its scope. Phase 9C local closure includes final regression and the scoped dependency recovery review. Dedicated legacy Bijoy PDF recovery is deferred until after SPL-1. All six explicit search modes remain available for the academic final. Planned post-SPL Smart Search appears in the [product roadmap](POST_SPL_PRODUCT_ROADMAP.md).
+Phase 9C local closure includes final regression and the scoped dependency recovery review. Dedicated legacy Bijoy PDF recovery is deferred until after SPL-1. All six explicit search modes remain available for the academic final. See the [implementation tracker](SPL1_IMPLEMENTATION_TRACKER.md), [demonstration plan](SPL1_FINAL_DEMONSTRATION.md) and [product roadmap](POST_SPL_PRODUCT_ROADMAP.md).

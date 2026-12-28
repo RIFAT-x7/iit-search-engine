@@ -5,6 +5,7 @@ const statusMessage = document.getElementById("search-status");
 const resultList = document.getElementById("result-list");
 const modeInputs = form.querySelectorAll('input[name="mode"]');
 const keywordLimit = document.getElementById("keyword-limit");
+const searchCategory = document.getElementById("search-category");
 const rawQuery = document.getElementById("raw-query");
 const advancedSearch = document.getElementById("advanced-search");
 const groupList = document.getElementById("advanced-groups");
@@ -234,6 +235,25 @@ for (const input of modeInputs) {
     input.addEventListener("change", updateMode);
 }
 keywordLimit.addEventListener("change", clearSearch);
+if (searchCategory && (collection.managed || document.body.dataset.collectionMode === "lan-read")) {
+    searchCategory.addEventListener("change", clearSearch);
+    document.getElementById("category-controls").hidden = false;
+    void (async () => {
+        try {
+            const response = await fetch("/categories", { cache: "no-store" });
+            if (!response.ok) { throw new Error("Categories unavailable"); }
+            const data = await response.json();
+            for (const category of data.categories) {
+                const option = document.createElement("option");
+                option.value = category.id;
+                option.textContent = category.name;
+                searchCategory.appendChild(option);
+            }
+        } catch {
+            document.getElementById("category-status").textContent = "Categories could not be loaded. Reload to retry.";
+        }
+    })();
+}
 queryInput.addEventListener("input", clearSearch);
 renderGroups();
 updateMode();
@@ -261,7 +281,9 @@ form.addEventListener("submit", async (event) => {
     submitButton.disabled = true;
 
     const limit = isRanked(mode) ? keywordLimit.value : "";
+    const category = searchCategory?.value || "";
     const parameters = new URLSearchParams({ q: query, mode });
+    if (category) { parameters.set("category", category); }
     if (limit !== "") {
         parameters.set("k", limit);
     }
@@ -295,6 +317,7 @@ form.addEventListener("submit", async (event) => {
             }
             const parameters = new URLSearchParams({ name: result.filename });
             const readerParameters = new URLSearchParams({ name: result.filename, q: query, mode });
+            if (category) { readerParameters.set("category", category); }
             const open = document.createElement("a");
             open.textContent = result.filename;
             open.setAttribute("href", "/reader.html?" + readerParameters.toString());

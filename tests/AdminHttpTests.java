@@ -108,9 +108,58 @@ public class AdminHttpTests {
             });
             ocrTests();
             mixedTests();
+            organizationTests();
         }
         System.out.println("Administrative HTTP: total passed: " + passed + "; total failed: " + failed);
         if (failed > 0) { System.exit(1); }
+    }
+
+    private static void organizationTests() throws Exception {
+        String form = "application/x-www-form-urlencoded";
+        String route = OrganizationHttp.ROUTE;
+        byte[] create = utf8("action=create-category&label=" + encode("পাঠাগার <Reading>"));
+        try (var server = SearchServer.start(new String[] {"--managed"})) {
+            run("Organization operations require local authorization and a valid bounded form", () -> {
+                status(request("POST", route, create, false, form), 401);
+                status(request("GET", ROUTE + "?organization=1", null, false, null), 401);
+                status(CLIENT.send(HttpRequest.newBuilder(URI.create(BASE + route)).header("Content-Type", form)
+                        .header("Authorization", "Bearer " + "x".repeat(40))
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(create)).build(), HttpResponse.BodyHandlers.ofByteArray()), 401);
+                status(request("POST", route, create, true, "text/plain"), 415);
+                status(request("POST", route, utf8("x".repeat(16385)), true, form), 413);
+                status(request("POST", route, utf8("action=create-category&label=a&label=b"), true, form), 400);
+                status(request("POST", route, create, true, form), 200);
+            });
+            run("Category HTTP filtering, administrative metrics, safe rename and stale links", () -> {
+                var categories = text(get("/categories"));
+                var id = Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}").matcher(categories);
+                check(id.find() && categories.contains("পাঠাগার <Reading>") && !categories.contains("\"count\""), "Public labels only");
+                String category = id.group();
+                byte[] selected = utf8("harbor lantern বাংলা");
+                status(admin("POST", "org-first.txt", utf8("harbor harbor harbor lantern বাংলা")), 201);
+                status(admin("POST", "org-second.txt", selected), 201);
+                status(request("POST", route, utf8("action=assign&name=org-second.txt&category=" + category
+                        + "&tag=" + encode("<draft>") + "&tag=" + encode("বাংলা")), true, form), 200);
+                check(names(get("/search?q=harbor&k=1")).equals(List.of("org-first.txt"))
+                        && names(get("/search?q=harbor&k=1&category=" + category)).equals(List.of("org-second.txt")),
+                        "Filtered Top 1 selects the eligible lower-ranked candidate");
+                var fuzzy = get("/search?q=harbr&mode=fuzzy&k=1&category=" + category);
+                check(names(fuzzy).equals(List.of("org-second.txt")) && text(fuzzy).contains("\"matchedTerms\":[\"harbor\"]"),
+                        "Filtered classical preview terms");
+                status(get("/search?q=harbor&category=unknown"), 400);
+                status(get("/search?q=harbor&category=&category=" + category), 400);
+                String stats = text(request("GET", ROUTE + "?organization=1", null, true, null));
+                check(stats.contains("\"tags\":[\"<draft>\",\"বাংলা\"]") && stats.contains("\"name\":\"পাঠাগার <Reading>\",\"count\":1")
+                        && stats.contains("\"formats\":{\"TXT\":4}") && stats.contains("\"sources\":{\"NATIVE\":4}"), "Dashboard from published generation");
+                status(request("POST", route, utf8("action=delete-category&category=" + category), true, form), 400);
+                status(request("POST", route, utf8("action=rename-document&name=org-second.txt&target=org-first.txt"), true, form), 409);
+                status(request("POST", route, utf8("action=rename-document&name=org-second.txt&target=org-renamed.txt"), true, form), 200);
+                status(get("/document/text?name=org-second.txt"), 404);
+                check(Arrays.equals(selected, get("/document/download?name=org-renamed.txt").body())
+                        && names(get("/search?q=harbor&k=1&category=" + category)).equals(List.of("org-renamed.txt")),
+                        "Rename reader, download and search agree");
+            });
+        }
     }
 
     private static void managedTests() throws Exception {

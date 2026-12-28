@@ -162,3 +162,5 @@ Return to the [project README](../README.md).
 
 Phase 9C adds a walkthrough of image decoding, PDF rasterization, isolated OCR,
 multilingual text, error rates and the existing search index. [Phase 9C learning notes](../docs/PHASE_9C_OCR_LEARNING.md)
+
+Phase 9D covers sparse persistent metadata, journaled rename, and category eligibility before ranked result selection. [Phase 9D learning notes](08-phase9d-document-organization.md)

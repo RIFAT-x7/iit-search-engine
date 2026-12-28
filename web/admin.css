@@ -15,6 +15,13 @@
 .admin-page input[type="password"] { min-width: 0; width: 100%; min-height: 50px; border: 1px solid #a5b1c5; border-radius: 9px; padding: 11px 13px; background: white; }
 .manager-grid { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.6fr); align-items: start; gap: 22px; }
 .admin-page fieldset { border: 0; margin: 0; padding: 0; }
+#organization-panel { margin-bottom: 18px; }
+#organization-controls form { display: grid; gap: 8px; margin-bottom: 16px; max-width: 42rem; }
+#organization-controls select, #organization-controls textarea, #organization-controls input {
+    max-width: 100%; min-height: 40px; border: 1px solid #a5b1c5; border-radius: 9px; padding: 8px 11px;
+    background: white; font: inherit;
+}
+#organization-controls button { justify-self: start; }
 .admin-page input[type="file"] { display: block; max-width: 100%; width: 100%; margin-top: 8px; padding: 10px; border: 1px dashed #aab6cd; border-radius: 9px; font-size: 0.8rem; background: #fafbfe; }
 .admin-page input::file-selector-button { min-height: 36px; margin-right: 12px; padding: 6px 10px; border: 1px solid #c7c6e7; border-radius: 6px; color: var(--indigo-dark); background: white; cursor: pointer; }
 .file-selection { color: var(--muted); min-height: 1.5rem; font-size: 0.8rem; margin: 10px 0 18px; }

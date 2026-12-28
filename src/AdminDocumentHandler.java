@@ -47,7 +47,7 @@ final class AdminDocumentHandler implements HttpHandler {
         exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
         try {
             String path = exchange.getRequestURI().getRawPath();
-            if (!List.of("/admin/documents", "/admin/bijoy/reservation", "/admin/bijoy/discovery", "/admin/bijoy/discover", "/admin/bijoy/preview",
+            if (!List.of("/admin/documents", OrganizationHttp.ROUTE, "/admin/bijoy/reservation", "/admin/bijoy/discovery", "/admin/bijoy/discover", "/admin/bijoy/preview",
                     "/admin/bijoy/commit", "/admin/bijoy/session").contains(path)) {
                 error(exchange, 404, "Unknown route.");
                 return;
@@ -74,6 +74,10 @@ final class AdminDocumentHandler implements HttpHandler {
                 error(exchange, 405, "Method is not allowed.");
                 return;
             }
+            if (OrganizationHttp.ROUTE.equals(path)) {
+                OrganizationHttp.mutate(exchange, store);
+                return;
+            }
             if (!"/admin/documents".equals(path)) {
                 handleBijoy(exchange, path, method);
                 return;
@@ -82,11 +86,13 @@ final class AdminDocumentHandler implements HttpHandler {
             String response;
             try (InputStream body = exchange.getRequestBody()) {
                 if ("GET".equals(method)) {
-                    if (exchange.getRequestURI().getRawQuery() != null || body.read() != -1) {
+                    String query = exchange.getRequestURI().getRawQuery();
+                    if ((query != null && !query.equals("organization=1")) || body.read() != -1) {
                         throw new IllegalArgumentException();
                     }
-                    response = "{\"documents\":[" + String.join(",", store.listDocumentNames().stream()
-                            .map(SearchServer::jsonString).toList()) + "]}";
+                    response = query != null ? OrganizationHttp.inventory(store.organizationInventory())
+                            : "{\"documents\":[" + String.join(",", store.listDocumentNames().stream()
+                                    .map(SearchServer::jsonString).toList()) + "]}";
                 } else {
                     String name = SearchServer.parseDocumentName(exchange.getRequestURI().getRawQuery());
                     if ("DELETE".equals(method)) {

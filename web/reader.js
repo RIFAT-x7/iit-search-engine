@@ -1,7 +1,8 @@
-async function loadMatchedTerms(name, query, mode) {
+async function loadMatchedTerms(name, query, mode, category) {
     if (!query?.trim()) { return []; }
     try {
         const parameters = new URLSearchParams({ q: query, mode });
+        if (category) { parameters.set("category", category); }
         const response = await fetch("/search?" + parameters.toString());
         if (!response.ok) { return []; }
         const data = await response.json();
@@ -58,8 +59,9 @@ async function loadDocument() {
         // Duplicate/invalid highlighting parameters still allow a plain-text document to be read.
         const query = parameters.getAll("q").length === 1 ? parameters.get("q") : "";
         const mode = parameters.getAll("mode").length === 1 ? parameters.get("mode") : "";
+        const category = parameters.getAll("category").length === 1 ? parameters.get("category") : "";
         const matches = HighlightPresentation.usesMatchedTerms(mode)
-            ? HighlightPresentation.matchedTermRanges(text, await loadMatchedTerms(name, query, mode))
+            ? HighlightPresentation.matchedTermRanges(text, await loadMatchedTerms(name, query, mode, category))
             : HighlightPresentation.ranges(text, query, mode, recognized);
         HighlightPresentation.render(content, text, matches);
         showStatus(text.length === 0 ? "Empty document."

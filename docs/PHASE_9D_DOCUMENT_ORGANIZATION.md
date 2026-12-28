@@ -1,0 +1,90 @@
+# Phase 9D · Document organization and persistent metadata
+
+Phase 9D is locally completed on a branch from the accepted Phase 9C checkpoint `0b04c9a9bc67b3a3bfa86709d6745649003ec522`. Phase 9D.1 and 9D.2 address the manifest recovery and integrity findings. The student reported completing browser acceptance on the pre-remediation Phase 9D build. This record preserves the original checklist.
+
+[Scope decisions](SPL1_SCOPE_DECISIONS.md) · [Implementation tracker](SPL1_IMPLEMENTATION_TRACKER.md) · [Traceability](SPL1_TRACEABILITY_MATRIX.md) · [Learning record](../learnings/08-phase9d-document-organization.md)
+
+## Organization and retrieval
+
+- Each document has one category. `uncategorized` is protected and applies implicitly to existing originals and new uploads until assigned. Use Document Manager to create or rename categories, and reassign documents before deleting a nonempty category. Upload and assignment are separate operations.
+- Category IDs are stable UUIDs for editable categories. There are up to 100 categories including Uncategorized. Categories accept up to 64 Unicode code points. Each document accepts up to 12 tags of up to 32 Unicode code points each. Labels are stripped at the edges, normalized to NFC and compared using NFC plus locale-neutral lowercase. Duplicate categories are rejected and duplicate tags retain the first spelling and order. Controls and directional formatting characters are rejected, with joiners allowed for script shaping. The sparse manifest caps explicit document entries at 4,096, separate from the existing 250-document mixed limit.
+- GET `/categories` exposes category IDs and labels. GET `/search` accepts one optional `category` ID, with omission or an empty value meaning All categories. A valid category with no hits returns an empty result. Invalid or deleted IDs return HTTP 400. Renaming a label preserves selection by ID. Reload the search page to refresh its category list after administrative edits.
+- Keyword and all three classical modes apply eligibility before Top-K. Keyword uses global TF-IDF. Classical modes expand and join globally and preserve vocabulary, expansion, posting, work and hit limits. Boolean validates and evaluates globally before applying eligibility. Phrase can skip ineligible candidates before positional matching. Tags stay outside the index and are displayed in Document Manager. Result previews use the selected hit's matched terms. The classical reader carries the category to its matched-term lookup and can still show canonical text when the original category selection has become stale.
+- The local Manager shows the live original-byte total, document total, counts by category, format and extraction source. The data comes from the search generation. The LAN reader exposes category choices and filtered search under the existing read-only listener rules. The admin bearer token, loopback Host and Origin checks also guard organization POSTs and the optional inventory details. Category membership is organizational. Phase 9E will provide account and visibility enforcement.
+
+## Storage, compatibility and recovery
+
+The binary `.iit-store/organization` manifest stores categories and sparse assignments. It is bounded at 12 MiB and validated before publication. Phase 9D.1 adds a versioned `organization-initialized` marker and writes manifest version 2 with the same payload layout. A pre-9D collection without either file opens with implicit defaults and does not create organization files until its first organization write. A verified version 1 manifest from the acceptance build is adopted by publishing the marker without rewriting its payload. A missing manifest when the marker is present, a missing marker with a version 2 manifest, and unreadable, malformed or unsupported metadata block opening and organization writes.
+
+Initialization publishes a valid empty version 1 manifest, then its integrity record, then the requested version 3 state or relocation journal. Each published file uses a forced staging file and atomic replacement under the collection lock. An interruption before the record leaves only an empty compatibility manifest or unpublished staging debris. The application validates existing state before it can publish a new default. The record and manifest protect against either file being lost individually after a version 3 write. Simultaneous loss of both files across a restart is indistinguishable from legacy storage, and loss of an unmarked acceptance-build manifest before adoption has the same limitation. Retain full collection backups.
+
+Closure review showed that a one-byte change from `Library` to `Mibrary` passed the old structural validation. Phase 9D.2 writes version 3 of the binary manifest with the same payload layout and requires a matching SHA-256 digest in the independent `organization-initialized` record. Valid version 1 and 2 collections acquire a digest after validation without rewriting the manifest during adoption. This establishes a baseline from the existing bytes. It cannot identify corruption that predates that baseline.
+
+The writer first records the verified current digest, then forces the proposed manifest to a staging file. It atomically publishes an integrity record with both digests before moving the staged manifest into place. If interrupted before the final move, the staging file still exists and only the old digest is accepted. After the move, the staging filename is gone and only the new digest is accepted. The next write settles the record to the selected digest before altering staging. Reopen never replays an unfinished staged update. The metadata commit point is the atomic manifest move, under the collection lock.
+
+The files share a storage failure domain. A checksum detects mismatches and accidental corruption. An actor who can coordinate writes to the manifest and its integrity record can replace both. Simultaneous offline loss remains indistinguishable from legacy storage. Restore an intact collection backup with its bookkeeping and staging files from the same snapshot.
+
+Metadata-only updates verify owned originals, write a staged file, force it and replace the previous manifest atomically under the collection lock. The search engine then publishes the new metadata with the existing index. Rename and organized deletion use an original-fingerprint journal. Rename changes the filename atomically, preserves canonical text, bytes, tags, category and any Bijoy selection, then publishes a rebuilt index. The store settles the transaction before the next mutation or on restart. An old URL returns 404 after publication. Collision checks include NFC, case-insensitive conflicts and the original name itself. The accepted document format must remain the same.
+
+Stop the application before copying a collection. Copy the entire directory, including `.iit-store` and any pending staging files, and compare file counts and SHA-256 on the copy. Retain a pre-edit copy to use with an older application version. Reopen the backup copy with the original format admission configuration and, where required, the same verified DOC/OCR dependencies. If the manifest or marker is missing or invalid, retain the damaged collection and restore a verified matching full backup to a fresh location. For a failed relocation, preserve source, destination, journal and staging artifacts together for inspection. A changed original or ambiguous relocation causes the current store to fail closed. Digest checks cover matching-file recovery under the private-directory contract. Power loss across filesystems and arbitrary external writers are outside that contract. Compatibility with pre-9D executables opening a 9D-edited collection has not been established.
+
+Keep normal edits within the manager. Editing names or removing organized files directly on disk can leave metadata references unresolved. Restart re-extracts stored originals as before. A valid OCR configuration is still required when an original is OCR-dependent.
+
+[Manifest decision](adr/0001-managed-organization-manifest.md) · [Relocation decision](adr/0002-managed-relocation-journal.md) · [Retrieval decision](adr/0003-category-filtering.md)
+
+## Automated verification
+
+Phase 9D.2 passed **1,247 checks**, including 31 LAN checks, with zero failures and three known Windows symlink privilege skips. The full offline runner completed in **84.13 seconds**, exit **0**, with **155** matching input hashes before and after. The separate focused organization suite passed **43 checks** in **14.11 seconds**, exit **0**. The eight added checks cover valid-looking category and tag changes, invalid format and unsupported version even with a matching digest, both sides of the atomic move, verified restoration and restart after a subsequent update. Logs and snapshots are in ignored `out/phase-9d2-4bc17726e84441e393d49103029c2219`.
+
+Phase 9D.1 completed the full offline regression in **88.60 seconds**, exit **0**, with **1,239 passes** including 31 LAN checks, zero failures and three known Windows symlink privilege skips. SHA-256 matched for all **155** selected inputs before and after. The focused organization suite passed **35** checks, including nine added recovery checks, in **12.85 seconds**, exit **0**. Tests verified original and bookkeeping SHA-256 across failed recovery, preserved the published index on failed reload, and recovered assignments from verified matching metadata. The earlier attempt stopped when the test sampled the live Windows lock file. The successful run checked that file after releasing the lock. Logs and snapshots are in ignored `out/phase-9d1-904870a1edf54aac8502e02ebf4fbacb`.
+
+Before the recovery remediation, the Phase 9D build completed the offline regression in **90.92 seconds**, exit **0**. SHA-256 matched before and after for **155** selected inputs. The Phase 9C count of 1,199 combined passes increased by 31 checks to **1,230** (1,199 non-LAN and 31 LAN), with zero failures and the same three Windows symlink privilege skips. This comparison uses the baseline suite counts and the added 26 Java organization, two admin HTTP, two browser-model and one LAN checks. The LAN verification used the configured assigned private IPv4 interface and released both owned listeners. Browser-model verification uses simulated DOM and request responses.
+
+The real Windows Tesseract check used the accepted 20,408-byte fictional bilingual PNG and configured English/Bangla models. Three assertions passed in **2.84 seconds**, exit **0**. Opening the older collection performed one extraction. Category/tag assignment and rename performed zero additional extractions, retained SHA-identical original bytes and preserved the recognized English and Bangla phrases. Reopening performed one extraction and recovered category, tags and search. The one-file sample measured 79.562 ms for assignment and 103.383 ms for rename. The mixed-language filtered Top 1 query averaged 7.261 µs over 10,000 in-process calls after 1,000 warm-up calls. This reports one observed local run.
+
+The older Phase 9B mixed-PDF probe used a copy of the accepted recovery fixture. Startup without OCR refused the copy and preserved its bytes. With the verified engine, native and recognized Bangla text were both searchable under Uncategorized and the extraction source was Mixed. A separate same-process synthetic workload had 150 bilingual TXT files and 25 eligible files. After 2,000 paired warm-up calls, measured over 10,000 calls per configuration, filtered Top 1 averaged 29.858 µs and All categories averaged 7.463 µs. Median tag assignment over 11 writes was 62.234 ms. The single observation includes JVM and Windows file costs. The combined probe and benchmark exited **0** in **8.84 seconds**.
+
+Supplemental managed Bijoy DOCX, Bijoy session, genuine restricted DOC, synthetic font-aware managed DOC and local Bijoy HTTP suites each exited **0**, in 5.32, 4.60, 2.42, 11.77 and 2.84 seconds respectively. The synthetic DOC rerun included the worker-package helper that the first invocation was missing. The genuine restricted DOC suite used the accepted ordinary Word fixture and verified worker bundle. These are separate from the 1,230 full-run checks.
+
+Evidence logs and final-input snapshots are under ignored `out/phase-9d-verification`. See the [Phase 9C record](PHASE_9C_OFFLINE_OCR.md) for baseline dependency recovery and OCR evidence.
+
+## Disposable student browser acceptance
+
+The student reported **48/48 expanded manual checks passed** on the Phase 9D build before the recovery remediation. This includes the optional native PDF and bilingual OCR image integration. The batch totals below map to the original checklist preserved in this section. Phase 9D.1 storage verification is recorded separately.
+
+| Expanded batch | Student-reported passes | Original checklist coverage |
+| --- | --- | --- |
+| Categories and tags | 9/9 | Legacy defaults, category controls, tags and category lifecycle |
+| Category-filtered retrieval | 13/13 | Keyword, Top-K and remaining retrieval modes |
+| Rename and replacement | 12/12 | Failed rename, valid rename and replacement |
+| Persistence and mixed-format integration | 14/14 | Reassignment, restart, deletion and optional PDF/OCR integration |
+
+Exit Google Drive. Build with the approved Temurin JDK and cached Maven dependencies so `target/runtime-classpath.txt` exists. Use the offline runner if a verified build has not yet been produced.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/StartDocumentOrganizationAcceptance.ps1
+# Resume using the exact directory printed during preparation
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/StartDocumentOrganizationAcceptance.ps1 -ResumeDirectory '<printed directory>'
+```
+
+`-PrepareOnly` builds the disposable workspace or verifies a resume directory without starting a server. The launcher prints a fresh disposable token when it serves the fixture. Search is at `http://127.0.0.1:8080/` and administration at `http://127.0.0.1:8080/admin.html`. Keep the generated originals and token local.
+
+Launcher preparation and resume preparation both exited successfully. A smoke test of the prepared classes and a copy of the fixture confirmed the initial Top 1 result, three originals and **129 original bytes**, then shut down and freed port 8080 (exit **0**, **0.58 seconds**). In PowerShell, compare the hash of a saved download with `Get-FileHash -Algorithm SHA256 -LiteralPath '<downloaded file>'`. A shutdown can be checked using `Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue`.
+
+| Check | Actions and expected result |
+| --- | --- |
+| 1. Legacy defaults | Unlock Document Manager. Expect three originals, three TXT/native, three Uncategorized and zero tags. Compare original bytes with the sum of the three fixture file lengths. |
+| 2. Categories | Create Notices, Library and Empty. Try a case variant of Library and expect validation. Leave `03-notice.txt` Uncategorized. Move `01-harbor.txt` to Notices and `02-reading.txt` to Library. Confirm dashboard counts and use the inventory category selector. |
+| 3. Tags | Add `Draft`, `draft` and `বাংলা` as separate lines to `02-reading.txt`. The editor shows `Draft` and `বাংলা`. Remove Draft and save. Search for `Draft` and expect no hits. |
+| 4. Keyword and Top-K | Reload search after creating categories. Search `harbor` with Top 1. All categories returns `01-harbor.txt`. Library returns `02-reading.txt`. Empty returns no hits. Uncategorized returns `03-notice.txt` for `fictional`. |
+| 5. Remaining modes | In Library, Exact Phrase `harbor lantern`, Advanced Boolean with `harbor` AND `lantern`, Fuzzy `harbr`, Prefix `har` and Substring `arb` each return only `02-reading.txt`. Prefix/Fuzzy/Substring show matching previews and matched terms in the reader. Keyword `harbor বাংলা` also returns the reading document. |
+| 6. Category lifecycle | Rename Library to Reading; reload search and repeat. Category filtering still finds the same document. Try to delete Reading while it contains the document and expect rejection. Delete Empty successfully and reload the selector. |
+| 7. Failed rename | Try the target names `01-harbor.txt`, `../outside.txt` and `02-library.pdf`. Each fails. The original name, content and category remain usable. |
+| 8. Valid rename | Rename `02-reading.txt` to `02-library.txt`. Repeat filtered Top 1. The new reader and download work and the old filename gives a not-found reader. Hash the new download and compare it to the original fixture hash printed by the launcher. |
+| 9. Replacement | Select Replace for `02-library.txt` and use the printed `replacement.txt` path. Verify `revised` is searchable under Reading, the retained tag is still present and dashboard byte total updates. |
+| 10. Move and delete category | Move `02-library.txt` to Notices and delete the now-empty Reading category. Expect two under Notices and one Uncategorized. |
+| 11. Restart | Stop using Ctrl+C. Confirm the server exits and port 8080 is free. Resume the printed directory, unlock with the new token, and verify categories, tags, renamed original, replacement text and dashboard counts persist. |
+| 12. Deletion cleanup | Delete `02-library.txt`. Confirm the reader and download return 404 and counts decrease. Re-upload a copy using that filename and confirm it starts Uncategorized with no tags. Shut down and check port release. |
+| 13. Optional mixed formats | Upload generated `native-control.pdf`. With the verified Phase 9C OCR configuration, upload `bilingual.png`, assign it to Notices and search Exact Phrase for `Campus library notice` and `বাংলা পাঠাগারের বিজ্ঞপ্তি`. Check OCR provenance and compare the download hash before and after a same-format rename. |
+
+All files are fictional. The three TXT originals and replacement are tracked test fixtures. The optional PDF and image are generated locally by the existing OCR evaluator. Record browser acceptance only after actually completing the checks.

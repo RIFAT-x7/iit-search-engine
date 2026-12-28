@@ -35,6 +35,7 @@ public class SearchEngine {
         private final InvertedIndex index;
         private final List<String> vocabulary;
         private final Map<String, IndexedContent> indexedDocuments;
+        private final DocumentOrganization organization;
 
         private EngineState(List<Document> documents, InvertedIndex index,
                             Map<String, IndexedContent> indexedDocuments) {
@@ -43,6 +44,24 @@ public class SearchEngine {
             this.vocabulary = index.sortedVocabulary();
             // Preserve the existing null-name lookup behavior (a missing document).
             this.indexedDocuments = Collections.unmodifiableMap(new HashMap<>(indexedDocuments));
+            this.organization = DocumentOrganization.EMPTY;
+        }
+
+        private EngineState(EngineState source, DocumentOrganization organization) {
+            documents = source.documents;
+            index = source.index;
+            vocabulary = source.vocabulary;
+            indexedDocuments = source.indexedDocuments;
+            this.organization = organization;
+        }
+
+        DocumentOrganization organization() { return organization; }
+        EngineState withOrganization(DocumentOrganization next) { return new EngineState(this, next); }
+
+        java.util.function.Predicate<Document> eligibility(String category) {
+            if (category == null) { return document -> true; }
+            organization.requireCategory(category);
+            return document -> organization.entry(document.getFilename()).category().equals(category);
         }
         Set<String> names() { return indexedDocuments.keySet(); }
         IndexedContent find(String name) { return indexedDocuments.get(name); }
@@ -166,7 +185,12 @@ public class SearchEngine {
     }
 
     public List<SearchResult> search(String query) {
+        return search(query, null);
+    }
+
+    List<SearchResult> search(String query, String category) {
         EngineState snapshot = state;
+        var eligible = snapshot.eligibility(category);
         List<Document> documents = snapshot.documents;
         InvertedIndex index = snapshot.index;
         // Count each distinct query term once; repetition does not inflate its weight.
@@ -188,7 +212,7 @@ public class SearchEngine {
 
         List<SearchResult> results = new ArrayList<>();
         for (Document document : documents) {
-            if (scores[document.getId()] > 0) {
+            if (scores[document.getId()] > 0 && eligible.test(document)) {
                 results.add(new SearchResult(document, scores[document.getId()]));
             }
         }
@@ -207,8 +231,13 @@ public class SearchEngine {
     }
 
     ClassicalRetrieval.Outcome searchClassical(String query, ClassicalRetrieval.Mode mode, Integer k) {
+        return searchClassical(query, mode, k, null);
+    }
+
+    ClassicalRetrieval.Outcome searchClassical(String query, ClassicalRetrieval.Mode mode, Integer k, String category) {
         EngineState snapshot = state;
-        return ClassicalRetrieval.search(query, mode, k, snapshot.vocabulary, snapshot.index, snapshot.documents);
+        return ClassicalRetrieval.search(query, mode, k, snapshot.vocabulary, snapshot.index, snapshot.documents,
+                snapshot.eligibility(category));
     }
 
     /**
@@ -219,7 +248,12 @@ public class SearchEngine {
      * @throws IllegalArgumentException when k is less than one
      */
     public List<SearchResult> searchTopK(String query, int k) {
+        return searchTopK(query, k, null);
+    }
+
+    List<SearchResult> searchTopK(String query, int k, String category) {
         EngineState snapshot = state;
+        var eligible = snapshot.eligibility(category);
         List<Document> documents = snapshot.documents;
         InvertedIndex index = snapshot.index;
         if (k < 1) {
@@ -248,7 +282,7 @@ public class SearchEngine {
                 // buildIndex assigns contiguous IDs starting at 1, so metadata
                 // lookup is O(1); no scan of all N documents is required.
                 Document document = documents.get(candidate.getKey() - 1);
-                heap.offer(new SearchResult(document, candidate.getValue()));
+                if (eligible.test(document)) { heap.offer(new SearchResult(document, candidate.getValue())); }
             }
         }
         List<SearchResult> results = new ArrayList<>();
@@ -337,7 +371,12 @@ public class SearchEngine {
      * The input is phrase text; quotation marks have no query-language meaning.
      */
     public List<Document> searchPhrase(String phrase) {
+        return searchPhrase(phrase, null);
+    }
+
+    List<Document> searchPhrase(String phrase, String category) {
         EngineState snapshot = state;
+        var eligible = snapshot.eligibility(category);
         List<Document> documents = snapshot.documents;
         InvertedIndex index = snapshot.index;
         List<String> terms = processor.tokenize(phrase);
@@ -358,6 +397,7 @@ public class SearchEngine {
         // Documents were loaded in filename order. Check each ID independently;
         // even several phrase occurrences produce only one matching document.
         for (Document document : documents) {
+            if (!eligible.test(document)) { continue; }
             int documentId = document.getId();
             List<Integer> starts = phrasePostings.get(0).getOrDefault(documentId, List.of());
             for (int offset = 1; offset < terms.size() && !starts.isEmpty(); offset++) {
@@ -383,7 +423,12 @@ public class SearchEngine {
      * @throws IllegalArgumentException for null, blank or malformed expressions
      */
     public List<Document> searchBoolean(String expression) {
+        return searchBoolean(expression, null);
+    }
+
+    List<Document> searchBoolean(String expression, String category) {
         EngineState snapshot = state;
+        var eligible = snapshot.eligibility(category);
         List<Document> documents = snapshot.documents;
         InvertedIndex index = snapshot.index;
         if (expression == null || expression.isBlank()) {
@@ -417,7 +462,7 @@ public class SearchEngine {
         // cannot affect results. No source text is read and no scores are used.
         List<Document> results = new ArrayList<>();
         for (Document document : documents) {
-            if (matches.contains(document.getId())) {
+            if (matches.contains(document.getId()) && eligible.test(document)) {
                 results.add(document);
             }
         }

@@ -98,6 +98,39 @@ async function completeChange(page, pending, index, method, name, names) {
 }
 
 async function main() {
+    await test("Organization dashboard and editing use text content and the local bearer token", async () => {
+        const page = client();
+        page.get("admin-token").value = TOKEN;
+        const unlocked = page.submit("unlock-form");
+        const data = { documents: ["reading.txt"], organization: {
+            categories: [{ id: "uncategorized", name: "Uncategorized", count: 0 },
+                { id: "reading", name: "<Reading>", count: 1 }],
+            rows: [{ name: "reading.txt", category: "reading", tags: ["<draft>", "বাংলা"] }],
+            total: 1, originalBytes: 40, formats: { TXT: 1 }, sources: { NATIVE: 1 }
+        } };
+        page.respond(0, data);
+        await unlocked;
+        assert.equal(page.get("organization-panel").hidden, false);
+        assert.match(page.get("organization-summary").textContent, /40 original bytes/);
+        assert.match(page.get("category-summary").textContent, /<Reading> \(1\)/);
+        assert.equal(page.get("document-tags").value, "<draft>\nবাংলা");
+        assert.match(page.get("document-inventory").children[0].textContent, /<draft>/);
+        page.get("inventory-category").value = "uncategorized";
+        page.get("inventory-category").listeners.change();
+        assert.deepEqual(page.names(), []);
+        page.get("rename-target").value = "duplicate.txt";
+        const rename = page.get("rename-document").click();
+        const request = page.requests[1];
+        assert.equal(request.url, "/admin/organization");
+        assert.equal(request.options.headers.Authorization, "Bearer " + TOKEN);
+        assert.equal(request.options.body.get("target"), "duplicate.txt");
+        page.respond(1, { error: "Document name conflicts with an existing document." }, 409);
+        await rename;
+        assert.match(page.get("admin-status").textContent, /conflicts/);
+        page.get("lock-admin").click();
+        assert.equal(page.get("organization-panel").hidden, true);
+        assert.equal(page.get("document-tags").value, "");
+    });
     await test("Initial state locks management and sends no requests", async () => {
         const page = client();
         assert.equal(page.get("manager-workspace").hidden, true);
@@ -122,7 +155,7 @@ async function main() {
     await test("Requests use exact bearer headers and same-origin URLs without credentials in URLs", async () => {
         const page = client(); await page.unlock();
         const request = page.requests[0];
-        assert.equal(request.url, "/admin/documents");
+        assert.equal(request.url, "/admin/documents?organization=1");
         assert.equal(request.options.headers.Authorization, "Bearer " + TOKEN);
         assert.equal(request.options.credentials, "omit");
         assert.equal(request.options.redirect, "error");

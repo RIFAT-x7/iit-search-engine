@@ -40,6 +40,12 @@ final class ClassicalRetrieval {
 
     static Outcome search(String query, Mode mode, Integer k, List<String> vocabulary,
                           InvertedIndex index, List<Document> documents) {
+        return search(query, mode, k, vocabulary, index, documents, document -> true);
+    }
+
+    static Outcome search(String query, Mode mode, Integer k, List<String> vocabulary,
+                          InvertedIndex index, List<Document> documents,
+                          java.util.function.Predicate<Document> eligible) {
         if (k != null && k < 1) { throw new IllegalArgumentException("Top-K limit must be at least 1."); }
         if (query == null || query.length() > MAX_QUERY_UNITS) {
             throw new IllegalArgumentException("Enter a query of at most 512 UTF-16 units.");
@@ -85,9 +91,13 @@ final class ClassicalRetrieval {
             throw new IllegalArgumentException("More than 2,000 documents match. Add a more specific word.");
         }
         List<Hit> hits = new ArrayList<>(joined.size());
-        joined.forEach((id, matches) -> hits.add(new Hit(documents.get(id - 1),
-                matches.stream().mapToInt(Match::score).sum(),
-                matches.stream().map(Match::term).distinct().toList())));
+        joined.forEach((id, matches) -> {
+            Document document = documents.get(id - 1);
+            if (eligible.test(document)) {
+                hits.add(new Hit(document, matches.stream().mapToInt(Match::score).sum(),
+                        matches.stream().map(Match::term).distinct().toList()));
+            }
+        });
         hits.sort(Comparator.comparingInt(Hit::score).reversed()
                 .thenComparing(hit -> hit.document().getFilename()));
         return new Outcome(List.copyOf(hits.subList(0, k == null ? hits.size() : Math.min(k, hits.size()))),

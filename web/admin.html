@@ -32,6 +32,39 @@
             </form>
         </section>
         <div id="manager-workspace" hidden aria-busy="false">
+            <section id="organization-panel" class="admin-card" hidden aria-labelledby="organization-heading">
+                <h2 id="organization-heading">Collection organization</h2>
+                <p id="organization-summary"></p>
+                <ul id="category-summary" aria-label="Documents per category"></ul>
+                <fieldset id="organization-controls" disabled>
+                    <legend>Manage categories and documents</legend>
+                    <form id="category-form">
+                        <label for="manage-category">Existing category</label>
+                        <select id="manage-category"></select>
+                        <label for="category-label">New category name</label>
+                        <input id="category-label" type="text">
+                        <div class="inventory-actions">
+                            <button type="submit">Create category</button>
+                            <button id="rename-category" type="button">Rename selected category</button>
+                            <button id="delete-category" type="button">Delete selected category</button>
+                        </div>
+                    </form>
+                    <form id="organization-form">
+                        <label for="organization-document">Document</label>
+                        <select id="organization-document"></select>
+                        <label for="document-category">Category</label>
+                        <select id="document-category"></select>
+                        <label for="document-tags">Tags (one per line, up to 12)</label>
+                        <textarea id="document-tags" rows="3"></textarea>
+                        <button type="submit">Save category and tags</button>
+                        <label for="rename-target">New filename with extension</label>
+                        <input id="rename-target" type="text" maxlength="255">
+                        <button type="button" id="rename-document">Rename document</button>
+                    </form>
+                    <label for="inventory-category">Show documents in</label>
+                    <select id="inventory-category"></select>
+                </fieldset>
+            </section>
             <aside id="recovery-panel" class="recovery-panel" hidden aria-labelledby="recovery-heading"><h2 id="recovery-heading">Check the last change</h2><p>The last change may have completed. Refresh the inventory, then inspect the affected document using the reader or Search. Filenames alone cannot confirm replacement content.</p><button id="acknowledge-recovery" type="button" disabled>I've checked the collection</button></aside>
             <div class="manager-grid">
                 <section class="admin-card upload-card" aria-labelledby="upload-heading">

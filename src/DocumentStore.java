@@ -56,7 +56,8 @@ public final class DocumentStore implements AutoCloseable {
     private static final String SETTINGS_NEXT = "bijoy-next";
     private static final byte[] MARKER = {1};
     private static final Set<String> WORK_FILES = Set.of("lock", "next", "previous",
-            SETTINGS, SETTINGS_MARKER, SETTINGS_NEXT);
+            SETTINGS, SETTINGS_MARKER, SETTINGS_NEXT, OrganizationManifest.FILE, OrganizationManifest.STAGED,
+            OrganizationManifest.INITIALIZED, OrganizationManifest.INTEGRITY_STAGED);
     private final Path root;
     private final Path work;
     private final int maxDocumentBytes;
@@ -69,6 +70,7 @@ public final class DocumentStore implements AutoCloseable {
     private final Object rootKey;
     private final Object workKey;
     private FileChannel lockChannel;
+    private boolean organizationInitialized;
     private FileLock collectionLock;
     private Object lockKey;
     private Map<String, ManagedBijoyMetadata.Selection> publishedSettings = Map.of();
@@ -185,6 +187,8 @@ public final class DocumentStore implements AutoCloseable {
         workKey = attributes(work).fileKey();
         try {
             checkWorkFiles();
+            // Preserve a damaged collection even if its lock file also went missing.
+            if (Files.notExists(work.resolve("lock"), LinkOption.NOFOLLOW_LINKS)) { readOrganizationFiles(); }
             lockChannel = FileChannel.open(work.resolve("lock"), StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             try { collectionLock = lockChannel.tryLock(); }
@@ -286,7 +290,118 @@ public final class DocumentStore implements AutoCloseable {
     public synchronized void delete(String filename) throws IOException {
         ensureUsable();
         DocumentFormat format = validateFilename(filename);
-        change(filename, format, null, Operation.DELETE, null);
+        if (engine.snapshot().organization().entries().containsKey(filename)) { relocate(filename, null); }
+        else { change(filename, format, null, Operation.DELETE, null); }
+    }
+
+    synchronized SearchEngine.EngineState organizationInventory() throws IOException {
+        ensureUsable();
+        return engine.snapshot();
+    }
+
+    synchronized void createCategory(String label) throws IOException {
+        saveOrganization(engine.snapshot().organization().createCategory(label));
+    }
+
+    synchronized void renameCategory(String id, String label) throws IOException {
+        saveOrganization(engine.snapshot().organization().renameCategory(id, label));
+    }
+
+    synchronized void deleteCategory(String id) throws IOException {
+        saveOrganization(engine.snapshot().organization().deleteCategory(id));
+    }
+
+    synchronized void assignOrganization(String name, String category, List<String> tags) throws IOException {
+        ensureUsable();
+        validateFilename(name);
+        var snapshot = engine.snapshot();
+        if (snapshot.find(name) == null) { throw new NoSuchFileException(name); }
+        saveOrganization(snapshot.organization().assign(name, category, tags));
+    }
+
+    private void saveOrganization(DocumentOrganization next) throws IOException {
+        ensureUsable();
+        var snapshot = engine.snapshot();
+        verifyOriginals(snapshot);
+        settlePublishedOrganization(snapshot);
+        if (!next.equals(snapshot.organization())) {
+            var candidate = snapshot.withOrganization(next);
+            persistOrganization(new OrganizationManifest.State(next, null));
+            engine.publish(candidate);
+        }
+    }
+
+    synchronized void rename(String from, String to) throws IOException {
+        ensureUsable();
+        DocumentFormat format = validateFilename(from);
+        if (validateFilename(to) != format) {
+            throw new IllegalArgumentException("The new filename must keep the original document format.");
+        }
+        relocate(from, to);
+    }
+
+    private void relocate(String from, String to) throws IOException {
+        var published = engine.snapshot();
+        IndexedContent source = published.find(from);
+        if (source == null) { throw new NoSuchFileException(from); }
+        if (to != null) { requireAvailableName(to, published); }
+        verifyOriginals(published);
+        settlePublishedOrganization(published);
+
+        List<String> names = new ArrayList<>(published.names());
+        names.remove(from);
+        if (to != null) { names.add(to); }
+        Collections.sort(names);
+        Preparation preparation = new Preparation(names.size());
+        for (String name : names) {
+            preparation.add(name.equals(to) ? source.withDocument(new Document(source.document().getId(), to))
+                    : published.find(name));
+        }
+        var nextOrganization = published.organization().relocate(from, to);
+        var candidate = preparation.finish().withOrganization(nextOrganization);
+        var nextSettings = relocateSettings(publishedSettings, from, to);
+        byte[] original = source.copyOriginalBytes();
+        var journal = new OrganizationManifest.State(published.organization(),
+                new OrganizationManifest.Relocation(from, to, ManagedBijoyMetadata.fingerprint(original)));
+        clearWorkFiles();
+        Path oldPath = root.resolve(from);
+        Path newPath = to == null ? work.resolve("previous") : root.resolve(to);
+        requireBytes(oldPath, original);
+        requireBytes(newPath, null);
+        persistOrganization(journal);
+        try {
+            afterMove.beforeOriginalMove();
+            requireBytes(newPath, null);
+            atomicMove(oldPath, newPath);
+            afterMove.verify();
+            verifyOriginals(candidate);
+            requireBytes(newPath, original);
+            verifySettings(publishedSettings);
+            if (!readOrganization().equals(journal)) { throw new IOException("Organization journal changed."); }
+        } catch (IOException | RuntimeException failure) {
+            try {
+                checkLocations();
+                if (!hasBytes(oldPath, original)) {
+                    requireBytes(oldPath, null);
+                    requireBytes(newPath, original);
+                    atomicMove(newPath, oldPath);
+                }
+                verifyOriginals(published);
+                verifySettings(publishedSettings);
+                if (!readOrganization().equals(journal)) { throw new IOException("Organization journal changed."); }
+                persistOrganization(new OrganizationManifest.State(published.organization(), null));
+            } catch (IOException | RuntimeException rollback) {
+                recoveryRequired = true;
+                var problem = new IOException("Document relocation failed and requires collection recovery.", failure);
+                problem.addSuppressed(rollback);
+                throw problem;
+            }
+            throw new IOException("Document relocation failed; the previous collection was preserved.", failure);
+        }
+        // The forced journal is the restart record. Settle it before any subsequent
+        // mutation (or on reopen); no fallible disk work follows publication.
+        publishedSettings = nextSettings;
+        engine.publish(candidate);
     }
 
     /** Validates the whole collection before rebuilding; failed builds keep the old snapshot. */
@@ -315,7 +430,8 @@ public final class DocumentStore implements AutoCloseable {
             throws IOException {
         ExtractedDocument text = content == null ? null : extract(format, content, selection);
         SearchEngine.EngineState published = engine.snapshot();
-        verifyVisible(published, publishedSettings);
+        verifyOriginals(published);
+        settlePublishedOrganization(published);
         IndexedContent old = published.find(filename);
         if (operation == Operation.ADD) {
             requireAvailableName(filename, published);
@@ -338,7 +454,7 @@ public final class DocumentStore implements AutoCloseable {
                     preparation.add(unchanged);
                 }
             }
-            candidate = preparation.finish();
+            candidate = preparation.finish().withOrganization(published.organization());
         } catch (RuntimeException failure) {
             throw new IOException("Document preparation failed; previous disk content and index were preserved.", failure);
         }
@@ -501,12 +617,6 @@ public final class DocumentStore implements AutoCloseable {
             }
         }
         return names;
-    }
-
-    private void verifyVisible(SearchEngine.EngineState expected,
-                               Map<String, ManagedBijoyMetadata.Selection> settings) throws IOException {
-        verifyOriginals(expected);
-        verifySettings(settings);
     }
 
     private void verifyOriginals(SearchEngine.EngineState expected) throws IOException {
@@ -798,15 +908,145 @@ public final class DocumentStore implements AutoCloseable {
         atomicMove(staged, work.resolve(name));
     }
 
+    private OrganizationManifest.State readOrganization() throws IOException {
+        checkLocations();
+        return readOrganizationFiles().state();
+    }
+
+    private record OrganizationFiles(OrganizationManifest.State state, String digest, boolean verified) {}
+
+    private OrganizationFiles readOrganizationFiles() throws IOException {
+        Path manifest = work.resolve(OrganizationManifest.FILE);
+        Path marker = work.resolve(OrganizationManifest.INITIALIZED);
+        try {
+            boolean initialized = !Files.notExists(marker, LinkOption.NOFOLLOW_LINKS);
+            if (organizationInitialized && !initialized) {
+                throw new IOException("Organization initialization marker is missing.");
+            }
+            if (Files.notExists(manifest, LinkOption.NOFOLLOW_LINKS)) {
+                if (initialized) { throw new IOException("Organization manifest is missing."); }
+                return new OrganizationFiles(OrganizationManifest.EMPTY, null, false);
+            }
+            byte[] bytes = readFile(manifest, OrganizationManifest.MAX_BYTES);
+            if (bytes == null) { throw new IOException("Organization manifest exceeds its size limit."); }
+            String digest = ManagedBijoyMetadata.fingerprint(bytes);
+            byte[] record = initialized ? readFile(marker, OrganizationManifest.MAX_MARKER_BYTES) : null;
+            boolean verified = initialized && !Arrays.equals(OrganizationManifest.INITIALIZATION_V1, record);
+            if (verified) {
+                var integrity = OrganizationManifest.Integrity.decode(record);
+                boolean hasStage = !Files.notExists(work.resolve(OrganizationManifest.STAGED), LinkOption.NOFOLLOW_LINKS);
+                if (!digest.equals(integrity.expected(hasStage))) {
+                    throw new IOException("Organization manifest digest does not match.");
+                }
+            }
+            var state = OrganizationManifest.decode(bytes, initialized, verified);
+            organizationInitialized = initialized;
+            return new OrganizationFiles(state, digest, verified);
+        } catch (IOException damaged) {
+            throw new OrganizationManifest.RecoveryException(damaged);
+        }
+    }
+
+    private void persistOrganization(OrganizationManifest.State state) throws IOException {
+        byte[] bytes = OrganizationManifest.encode(state);
+        checkLocations();
+        String digest = readOrganizationFiles().digest();
+        Path staged = work.resolve(OrganizationManifest.STAGED);
+        Path manifest = work.resolve(OrganizationManifest.FILE);
+        if (digest == null) {
+            byte[] empty = OrganizationManifest.bootstrap();
+            Files.deleteIfExists(staged);
+            stage(staged, empty);
+            atomicMove(staged, manifest);
+            digest = ManagedBijoyMetadata.fingerprint(empty);
+        }
+        // Resolve the previous transaction before changing the presence of its staging file.
+        publishOrganizationIntegrity(new OrganizationManifest.Integrity(digest, null));
+        Files.deleteIfExists(staged);
+        stage(staged, bytes);
+        publishOrganizationIntegrity(new OrganizationManifest.Integrity(digest, ManagedBijoyMetadata.fingerprint(bytes)));
+        atomicMove(staged, manifest);
+    }
+
+    private void publishOrganizationIntegrity(OrganizationManifest.Integrity integrity) throws IOException {
+        checkLocations();
+        Path staged = work.resolve(OrganizationManifest.INTEGRITY_STAGED);
+        Files.deleteIfExists(staged);
+        stage(staged, integrity.encode());
+        atomicMove(staged, work.resolve(OrganizationManifest.INITIALIZED));
+        organizationInitialized = true;
+    }
+
+    private record OrganizationRecovery(DocumentOrganization organization, ManagedBijoyMetadata.State settings) {}
+
+    private OrganizationRecovery resolveOrganization(OrganizationManifest.State state,
+                                                     ManagedBijoyMetadata.State settings) throws IOException {
+        for (String name : state.organization().entries().keySet()) { settingsFormat(name); }
+        var pending = state.pending();
+        if (pending == null) { return new OrganizationRecovery(state.organization(), settings); }
+        String from = pending.from(), to = pending.to();
+        DocumentFormat format = settingsFormat(from);
+        if (settings.pending() != null || (to != null && (settingsFormat(to) != format || collides(from, to)))) {
+            throw new IOException("Invalid organization relocation journal.");
+        }
+        Path source = root.resolve(from);
+        Path destination = to == null ? work.resolve("previous") : root.resolve(to);
+        boolean before = Files.exists(source, LinkOption.NOFOLLOW_LINKS);
+        boolean after = Files.exists(destination, LinkOption.NOFOLLOW_LINKS);
+        if (before == after || !pending.fingerprint().equals(ManagedBijoyMetadata.fingerprint(
+                readStoredOriginal(before ? source : destination, inputLimit(format, Integer.MAX_VALUE))))) {
+            throw new IOException("Interrupted organization relocation does not match the managed original.");
+        }
+        if (to != null && settings.settings().containsKey(from) && settings.settings().containsKey(to)) {
+            throw new IOException("Conflicting Bijoy settings in organization relocation.");
+        }
+        var selection = before && to != null ? relocateSettings(settings.settings(), to, from)
+                : before ? settings.settings() : relocateSettings(settings.settings(), from, to);
+        return new OrganizationRecovery(before ? state.organization() : state.organization().relocate(from, to),
+                new ManagedBijoyMetadata.State(selection, null));
+    }
+
+    private static Map<String, ManagedBijoyMetadata.Selection> relocateSettings(
+            Map<String, ManagedBijoyMetadata.Selection> settings, String from, String to) {
+        if (!settings.containsKey(from)) { return settings; }
+        var updated = new java.util.HashMap<>(settings);
+        var selection = updated.remove(from);
+        if (to != null) { updated.put(to, selection); }
+        return Map.copyOf(updated);
+    }
+
+    private void settlePublishedOrganization(SearchEngine.EngineState published) throws IOException {
+        var state = readOrganization();
+        var settings = readSettings();
+        var resolved = resolveOrganization(state, settings);
+        if (!resolved.organization().equals(published.organization())
+                || !resolved.settings().equals(new ManagedBijoyMetadata.State(publishedSettings, null))) {
+            throw changedCollection();
+        }
+        settleOrganization(state, settings, resolved);
+    }
+
+    private void settleOrganization(OrganizationManifest.State disk, ManagedBijoyMetadata.State settings,
+                                    OrganizationRecovery resolved) throws IOException {
+        if (disk.pending() == null) { return; }
+        if (!disk.equals(readOrganization())) { throw new IOException("Organization journal changed."); }
+        verifySettings(settings);
+        // A second recovery after these settings were written is idempotent.
+        if (!settings.equals(resolved.settings())) { persistSettings(resolved.settings()); }
+        persistOrganization(new OrganizationManifest.State(resolved.organization(), null));
+    }
+
     private void rebuild(SearchEngine.EngineState legacyInitial) throws IOException {
+        var organization = readOrganization();
         var state = readSettings();
-        for (var entry : state.settings().entrySet()) {
+        var resolved = resolveOrganization(organization, state);
+        for (var entry : resolved.settings().settings().entrySet()) {
             requireSelectionFormat(settingsFormat(entry.getKey()), entry.getValue());
         }
         var pending = state.pending();
         String fingerprint = pending == null ? null : pendingFingerprint(pending);
         // If both hashes match, the same-byte update can be completed safely.
-        var settled = pending == null ? state : state.settle(fingerprint.equals(pending.after()));
+        var settled = pending == null ? resolved.settings() : state.settle(fingerprint.equals(pending.after()));
         var settings = settled.settings();
         var candidate = legacyInitial != null && settings.isEmpty() ? legacyInitial : prepareVisible(settings);
         if (pending != null) {
@@ -818,8 +1058,20 @@ public final class DocumentStore implements AutoCloseable {
         }
         verifyOriginals(candidate);
         verifySettings(state);
+        if (!candidate.names().containsAll(resolved.organization().entries().keySet())) {
+            throw new IOException("Managed organization metadata references a missing document.");
+        }
+        if (!readOrganization().equals(organization) || !resolveOrganization(organization, state).equals(resolved)) {
+            throw new IOException("Managed organization metadata changed during rebuild.");
+        }
+        candidate = candidate.withOrganization(resolved.organization());
         // Keep the journal available if validation or worker extraction failed.
         if (pending != null) { persistSettings(settled); }
+        settleOrganization(organization, state, resolved);
+        var files = readOrganizationFiles();
+        if (!files.verified() && files.digest() != null) {
+            publishOrganizationIntegrity(new OrganizationManifest.Integrity(files.digest(), null));
+        }
         publishedSettings = settings;
         engine.publish(candidate);
     }
