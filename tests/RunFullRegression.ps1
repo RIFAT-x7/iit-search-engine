@@ -89,6 +89,13 @@ try {
     & $java --enable-native-access=ALL-UNNAMED "-Djava.io.tmpdir=$temp" "-Dorg.sqlite.tmpdir=$target" `
         -cp $testPath auth.AuthenticationFoundationTests
     if ($LASTEXITCODE -ne 0) { throw 'Java suite failed: auth.AuthenticationFoundationTests' }
+    if ([Environment]::GetEnvironmentVariables('Process').Contains('IIT_LAN_TEST_ADDRESS')) {
+        Write-Host 'Java suite HttpsTransportTests'
+        & $java "-Djava.io.tmpdir=$temp" -cp $testPath HttpsTransportTests
+        if ($LASTEXITCODE -ne 0) { throw 'Java suite failed: HttpsTransportTests' }
+    } else {
+        Write-Host 'SKIP: HTTPS transport integration (IIT_LAN_TEST_ADDRESS is not configured).'
+    }
     & $node (Join-Path $PSScriptRoot 'TokenizerParity.js') $java $testPath
     if ($LASTEXITCODE -ne 0) { throw 'JavaScript/Java tokenizer parity failed' }
     foreach ($suite in 'BaselineTests', 'PositionalIndexTests', 'UnicodeRetrievalTests', 'PhraseSearchTests', 'BooleanSearchTests',

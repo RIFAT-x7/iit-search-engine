@@ -1,4 +1,5 @@
 import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import auth.AccountStore;
 import java.io.ByteArrayOutputStream;
@@ -37,6 +38,9 @@ public class SearchServer {
             if (failure instanceof AccountStorageStartupException) {
                 System.err.println("Account storage validation failed. Follow the account backup and recovery guide.");
             }
+            if (failure instanceof HttpsTransport.ConfigurationException) {
+                System.err.println(failure.getMessage());
+            }
             if (failure instanceof DocumentExtractionException extraction
                     && extraction.reason().name().startsWith("OCR_")) {
                 System.err.println(extraction.getMessage());
@@ -72,6 +76,7 @@ public class SearchServer {
         } else {
             throw new IllegalArgumentException(USAGE);
         }
+        HttpsTransport transport = HttpsTransport.configure(System.getenv());
         boolean mixed = bijoyDoc || lan != null || "data/managed-mixed".equals(collection);
         boolean managed = mixed || "data/managed".equals(collection);
         String token = managed ? System.getenv("IIT_SEARCH_ADMIN_TOKEN") : null;
@@ -94,6 +99,8 @@ public class SearchServer {
         AdminDocumentHandler admin = null;
         Listener local = null;
         Listener reader = null;
+        Listener https = null;
+        var accepting = new AtomicBoolean();
         try {
             // Run from the repository root so data and the fixed web files resolve correctly.
             SearchEngine engine;
@@ -133,32 +140,37 @@ public class SearchServer {
             if (extraction != null && mixed) { collectionMode += "-ocr"; }
             Map<String, BrowserAsset> assets = loadBrowserAssets(store, collectionMode);
             Map<String, BrowserAsset> readerAssets = lan == null ? null : loadBrowserAssets(null, "lan-read");
-            local = Listener.open(LOCAL);
-            serveReads(local.server(), engine, assets, null);
+            local = Listener.prepare(HttpServer.create());
+            serveReads(local.server(), engine, assets, null, accepting);
             if (lan != null) {
-                // On Windows, HttpServer.stop does not release a bound port
-                // promptly until its dispatcher has started. Enable local reads
-                // first so a failed LAN bind can release the owned local socket.
-                local.server().start();
-                reader = Listener.open(lan.socket());
-                serveReads(reader.server(), engine, readerAssets, lan);
-                reader.server().start();
+                reader = Listener.prepare(HttpServer.create());
+                serveReads(reader.server(), engine, readerAssets, lan, accepting);
             }
             if (store != null) {
                 admin = new AdminDocumentHandler(store, token, worker);
-                local.server().createContext("/admin/", admin);
+                local.server().createContext("/admin/", whenAccepting(accepting, admin));
             }
-
-            RunningServer running = new RunningServer(local, reader, store, worker, admin, ocr);
-            if (lan == null) { local.server().start(); }
+            if (transport != null) {
+                https = Listener.prepare(transport.prepare(accepting::get));
+            }
+            // Start each bound dispatcher so rollback releases its socket on Windows.
+            // Handlers stay closed until every requested listener has started.
+            local.start(LOCAL);
+            if (reader != null) { reader.start(lan.socket()); }
+            if (https != null) { https.start(transport.socket()); }
+            RunningServer running = new RunningServer(local, reader, https, accepting, store, worker, admin, ocr);
             running.installShutdownHook();
+            accepting.set(true);
             System.out.println("Listening on http://127.0.0.1:8080");
             if (lan != null) { System.out.println("LAN read-only listener on " + lan.origin()); }
+            if (transport != null) { System.out.println("HTTPS readiness on " + transport.origin() + "/ready"); }
             return running;
         } catch (IOException | RuntimeException | Error failure) {
-            if (ocr != null) { ocr.close(); }
+            accepting.set(false);
+            if (https != null) { https.abort(); }
             if (reader != null) { reader.abort(); }
             if (local != null) { local.abort(); }
+            if (ocr != null) { ocr.close(); }
             boolean adminClosed = true;
             if (admin != null) {
                 try { admin.close(); }
@@ -180,9 +192,19 @@ public class SearchServer {
         }
     }
 
+    private static HttpHandler whenAccepting(AtomicBoolean accepting, HttpHandler handler) {
+        return exchange -> {
+            if (accepting.get()) {
+                handler.handle(exchange);
+            } else {
+                try (exchange) { exchange.sendResponseHeaders(503, -1); }
+            }
+        };
+    }
+
     private static void serveReads(HttpServer server, SearchEngine engine,
-                                   Map<String, BrowserAsset> assets, LanAccess lan) {
-        server.createContext("/", exchange -> {
+                                   Map<String, BrowserAsset> assets, LanAccess lan, AtomicBoolean accepting) {
+        server.createContext("/", whenAccepting(accepting, exchange -> {
             try {
                 if (lan != null && !lan.allows(exchange)) {
                     exchange.sendResponseHeaders(403, -1);
@@ -241,7 +263,7 @@ public class SearchServer {
             } finally {
                 exchange.close();
             }
-        });
+        }));
     }
 
     private record BrowserAsset(String content, String mediaType) { }
@@ -309,13 +331,17 @@ public class SearchServer {
         }
     }
 
-    private record Listener(HttpServer server, ThreadPoolExecutor workers) {
-        static Listener open(InetSocketAddress address) throws IOException {
-            HttpServer server = HttpServer.create(address, 0);
+    record Listener(HttpServer server, ThreadPoolExecutor workers) {
+        static Listener prepare(HttpServer server) {
             ThreadPoolExecutor workers = new ThreadPoolExecutor(4, 4, 0, TimeUnit.MILLISECONDS,
                     new ArrayBlockingQueue<>(64), new ThreadPoolExecutor.AbortPolicy());
             server.setExecutor(workers);
             return new Listener(server, workers);
+        }
+
+        void start(InetSocketAddress address) throws IOException {
+            server.bind(address, 64);
+            server.start();
         }
 
         void abort() {
@@ -336,6 +362,8 @@ public class SearchServer {
     static final class RunningServer implements AutoCloseable {
         private final Listener local;
         private final Listener reader;
+        private final Listener https;
+        private final AtomicBoolean accepting;
         private final DocumentStore store;
         private final LegacyDocAdapter worker;
         private final AdminDocumentHandler admin;
@@ -343,10 +371,12 @@ public class SearchServer {
         private final AtomicBoolean closed = new AtomicBoolean();
         private Thread shutdownHook;
 
-        private RunningServer(Listener local, Listener reader, DocumentStore store, LegacyDocAdapter worker,
-                              AdminDocumentHandler admin, OcrService ocr) {
+        private RunningServer(Listener local, Listener reader, Listener https, AtomicBoolean accepting,
+                              DocumentStore store, LegacyDocAdapter worker, AdminDocumentHandler admin, OcrService ocr) {
             this.local = local;
             this.reader = reader;
+            this.https = https;
+            this.accepting = accepting;
             this.store = store;
             this.worker = worker;
             this.admin = admin;
@@ -362,13 +392,17 @@ public class SearchServer {
 
         public void close() throws IOException {
             if (!closed.compareAndSet(false, true)) { return; }
+            accepting.set(false);
+            if (https != null) { https.stop(); }
             if (ocr != null) { ocr.close(); }
             if (reader != null) { reader.stop(); }
             local.stop();
             try {
+                if (https != null) { https.awaitTermination(); }
                 if (reader != null) { reader.awaitTermination(); }
                 local.awaitTermination();
             } catch (InterruptedException interrupted) {
+                if (https != null) { https.workers().shutdownNow(); }
                 if (reader != null) { reader.workers().shutdownNow(); }
                 local.workers().shutdownNow();
                 Thread.currentThread().interrupt();

@@ -23,8 +23,14 @@ final class LanAccess {
     }
 
     static LanAccess configure(String literal, String portText) throws IOException {
-        Inet4Address address = privateAddress(literal);
-        int port = parsePort(portText);
+        return bindPrivate(privateAddress(literal), parsePort(portText));
+    }
+
+    static LanAccess bindPrivate(String literal, int port) throws IOException {
+        return bindPrivate(privateAddress(literal), port);
+    }
+
+    private static LanAccess bindPrivate(Inet4Address address, int port) throws IOException {
         NetworkInterface adapter = NetworkInterface.getByInetAddress(address);
         if (adapter == null || !adapter.isUp() || adapter.isLoopback()) {
             throw new IllegalArgumentException("LAN address must belong to an active local interface.");
@@ -79,13 +85,15 @@ final class LanAccess {
     String origin() { return "http://" + authority; }
 
     boolean allows(HttpExchange exchange) {
-        InetAddress source = exchange.getRemoteAddress().getAddress();
-        if (!(source instanceof Inet4Address peer) || !peer.isSiteLocalAddress()
-                || (ipv4Bits(peer) & mask) != network) {
-            return false;
-        }
+        if (!allowsPeer(exchange)) { return false; }
         if (!List.of(authority).equals(exchange.getRequestHeaders().get("Host"))) { return false; }
         List<String> origins = exchange.getRequestHeaders().get("Origin");
         return origins == null || List.of(origin()).equals(origins);
+    }
+
+    boolean allowsPeer(HttpExchange exchange) {
+        InetAddress source = exchange.getRemoteAddress().getAddress();
+        return source instanceof Inet4Address peer && peer.isSiteLocalAddress()
+                && (ipv4Bits(peer) & mask) == network;
     }
 }

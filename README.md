@@ -16,8 +16,16 @@ them to public or supervisor-authorized IIT documents.
 
 Phase 9E.1 and 9E.2 add a local SQLite account store, Argon2id password hashing,
 an interactive bootstrap CLI and Java account and session services. Managed
-startup verifies initialized account storage before opening listeners. Browser
-sign-in and HTTPS remain pending. [Setup, backup and recovery](docs/PHASE_9E_AUTH_FOUNDATION.md)
+startup verifies initialized account storage before opening listeners. Phase
+9E.3 adds opt-in HTTPS for `GET /ready` on a private interface. Browser sign-in
+and HTTP authorization remain pending. [Setup, backup and recovery](docs/PHASE_9E_AUTH_FOUNDATION.md)
+
+For HTTPS, set `IIT_HTTPS_BIND`, `IIT_HTTPS_PORT`, `IIT_HTTPS_HOST` and
+`IIT_HTTPS_KEYSTORE` before the normal server launch. Use an external
+MAC-protected PKCS12 file containing the server certificate and key. The
+password is read from a no-echo prompt or the file selected by
+`IIT_HTTPS_PASSWORD_FILE`. Visit `https://<host>:<port>/ready` using a client
+that trusts the issuing CA and verifies the advertised name. [Certificate provisioning and client trust](docs/PHASE_9E_AUTH_FOUNDATION.md#phase-9e3-transport-and-provisioning)
 
 The current browser and HTTP JSON API support ranked keyword search with optional
 optimized Top-K selection, exact phrase retrieval, explicit Boolean AND/OR,

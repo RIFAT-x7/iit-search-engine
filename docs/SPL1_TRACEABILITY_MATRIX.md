@@ -24,7 +24,7 @@ Phase 9D implementation for R01–R05 and R13–R14 is locally completed. The st
 | SPL1-R16 | Phase 10A | Verify clear sections, visible validation feedback, confirmations, hover and motion, searchable document selection, statistics visualizations, responsive design and accessibility. |
 | SPL1-R17 | `TextProcessor`, extraction pipeline, English browser views | `UnicodeRetrievalTests`, `DocumentOrganizationTests`, actual bilingual OCR check. |
 | SPL1-R18 | Phase 10A | Verify feasible authorized PDF/image previews, original download and controlled fallback. |
-| SPL1-R19 | Phase 9E and 10B | Verify certificate trust, host identity, secure sessions and direct URL denial on physical devices. |
+| SPL1-R19 | Phase 9E.3 `HttpsTransport`, `TlsIdentity` and `SearchServer`. Complete authorization in Phase 9E and physical acceptance in Phase 10B. | `HttpsTransportTests` verifies certificate trust, SAN, protocol negotiation, readiness isolation and listener rollback on the test host. Secure browser sessions and direct URL denial on physical devices remain pending. |
 | SPL1-R20 | Existing extraction, search and store budgets | Full regression, Phase 7G and Phase 9C evidence. Verify existing limits with and without a category. |
 | SPL1-R21 | Provisional final demonstration plan | Rehearse end-to-end workflow on the frozen release using fictional originals. |
 | SPL1-R22 | Phase 10C | Build and launch on the supported environment from the documented setup. Verify shutdown and startup from a backed-up collection. |

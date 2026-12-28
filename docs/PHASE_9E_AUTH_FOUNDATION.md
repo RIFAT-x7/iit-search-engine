@@ -1,4 +1,4 @@
-# Phase 9E.1 and 9E.2 — Authentication foundation
+# Phase 9E — Authentication foundation and verified HTTPS transport
 
 The student approved SQLite, Argon2id and the Java account and authentication foundation. Work branched from `3819830aecfc49c5635e90caee6d5122a77b7fbb` on `feature/phase-9d-document-organization`. Overall Phase 9E remains in progress. [Account ADR](adr/0004-local-account-store.md) · [Password ADR](adr/0005-argon2id-password-storage.md)
 
@@ -40,7 +40,7 @@ Managed startup permits installations with no account storage yet. If either acc
 
 Maven resolved `org.xerial:sqlite-jdbc:3.55.0.0` (Apache-2.0) and `org.bouncycastle:bcprov-jdk18on:1.87` (MIT) as direct dependencies with no added transitive runtime dependencies. The inspected JARs include the Windows x64 SQLite native library and the pure Java Argon2 class respectively, together with license notices. The launcher uses the existing application-plus-dependencies classpath. SQLite storage is protected by filesystem permissions and backup controls. SQLite native extraction and execution were exercised on Windows x64. [Xerial release](https://github.com/xerial/sqlite-jdbc/releases) · [Bouncy Castle license](https://www.bouncycastle.org/about/license/)
 
-## Verification and next stage
+## Phase 9E.1 and 9E.2 verification
 
 `auth.AuthenticationFoundationTests` uses disposable database directories and an injected clock. It covers bootstrap refusal, rollbacks, persistence, account permissions, expiry and revocation, throttling and concurrent writers. It also invokes the real managed startup entry point against a missing initialized database. The full offline regression includes this suite.
 
@@ -50,4 +50,40 @@ The final offline regression exited 0 in 85.55 seconds. It reported 1,379 passes
 
 Maven packaging produced the application JAR and inspection confirmed that it contains the foundation classes. The separate packaging invocation skipped Surefire because the project's assertion suites ran through the full regression script.
 
-Phase 9E.3 should establish verified HTTPS listener and certificate handling. Keep application authentication off plain HTTP, and review secure HTTP session transport and endpoint authorization before enabling browser sign-in or changing document visibility.
+## Phase 9E.3 transport and provisioning
+
+`HttpsTransport` owns the HTTPS configuration and exact readiness handler. `TlsIdentity` loads the operator's PKCS12 file and checks integrity, dates, the associated signing key, issuer signatures, leaf usage and SAN. `SearchServer` owns binding, rollback and shutdown for all listeners. HTTPS uses separate workers and enables TLS 1.3 and TLS 1.2 with JVM-enabled AES-GCM or ChaCha20-Poly1305 suites. TLS 1.2 uses ECDHE. Clients must validate the server's certificate and identity. The listener uses server authentication. [HTTPS architecture decision](adr/0006-isolated-https-readiness.md)
+
+1. Have an authorized CA issue a server leaf for the exact name clients use. Use an IP SAN for the selected private IPv4 address or a DNS SAN for the advertised DNS name. Include `serverAuth` extended key usage and `digitalSignature` key usage. Use RSA of at least 2048 bits or a supported EC key of at least 256 bits, such as P-256. Arrange for the advertised DNS name to resolve to the selected address on authorized clients. Wildcard SAN matching and Common Name fallback are excluded.
+2. Put the certificate, its matching private key, and the issuer chain in one password-protected PKCS12 file with MAC integrity. Keep the chain in leaf-to-issuer order and include the chain needed by clients. With authorized PEM material and OpenSSL, the following prompts for the export password. Use an operator-controlled directory outside the repository and collection directories. [OpenSSL PKCS12 documentation](https://docs.openssl.org/3.6/man1/openssl-pkcs12/)
+
+   ```powershell
+   openssl pkcs12 -export -in 'C:\IIT-private\server.crt' -inkey 'C:\IIT-private\server.key' -certfile 'C:\IIT-private\issuer-chain.pem' -out 'C:\IIT-private\server.p12'
+   ```
+
+3. Keep the credential directory and files accessible only to the service operator and authorized administrators. On Windows use an installation-owned directory with restricted ACLs. On POSIX systems the keystore and optional password file must be owner-only. Share only public CA certificates with clients. Use their approved trust configuration and verify the issuer before trusting a private CA. For a disposable lab a self-signed leaf can be explicitly trusted by a test client. A CA-issued identity is the intended multi-device setup. [JSSE trust and endpoint identity](https://docs.oracle.com/en/java/javase/25/security/java-secure-socket-extension-jsse-reference-guide.html)
+4. Start the normal server from the installation root with the settings below. Use the actual IPv4 address on an active, on-link RFC 1918 interface. The HTTPS port may be 443 or 1024–65535 except 8080 and must differ from the plain LAN listener port on the same address. All four settings are required to enable HTTPS. The keystore password defaults to a no-echo prompt in a real local terminal.
+
+   ```powershell
+   $env:IIT_HTTPS_BIND = '192.168.0.107'
+   $env:IIT_HTTPS_PORT = '8443'
+   $env:IIT_HTTPS_HOST = '192.168.0.107'
+   $env:IIT_HTTPS_KEYSTORE = 'C:\IIT-private\server.p12'
+   $runtime = (Get-Content -Raw .\target\runtime-classpath.txt).Trim()
+   java --enable-native-access=ALL-UNNAMED -cp "target\classes;$runtime" SearchServer
+   ```
+
+   Use the existing managed launch option and bearer-token setup if running a managed collection. For unattended startup set `IIT_HTTPS_PASSWORD_FILE` to the absolute path of an owner-restricted UTF-8 file containing a single password, with an optional terminal newline. Store it outside source control and pass only its path. Remove all `IIT_HTTPS_*` settings from the process environment to disable HTTPS. Partial or unsupported settings stop startup.
+5. Using the normal trust store or an independently verified private CA, request `https://192.168.0.107:8443/ready`. Expect HTTP 200 with `OK`. The server checks the on-link source and the advertised Host and Origin. Query variants and other paths return an empty error response. For renewal, stage a fresh keystore in the restricted directory, update the configured path if needed, and restart. Repeat the verified request with the new material.
+
+The startup certificate checks assess the configured files. Client trust and revocation policy remain the responsibility of each verifying client. The server does not watch for certificate replacement. Existing HTTP requests stay on their original listeners. HTTPS carries readiness only, and the opt-in plain HTTP reader still carries its existing collection routes. Keep that reader disabled for demonstrations that require an HTTPS-only collection boundary.
+
+## Phase 9E.3 verification and handoff
+
+The pre-implementation review covered the six account and authentication classes and ADRs 0004–0005. The focused authentication baseline passed 132 checks. No critical issue blocked the readiness-only transport. The Java account interfaces remain dormant at the network boundary. Before connecting them to HTTP, review source-aware throttling, error mapping and session authorization at every endpoint.
+
+Set `IIT_LAN_TEST_ADDRESS` to the selected private IPv4 address before running `tests/RunFullRegression.ps1 -Offline` to include the HTTPS and plain LAN suites. The HTTPS suite generates and deletes disposable certificates, uses temporary ports for both LAN listeners, and starts the loopback server on 8080 against a separate synthetic installation. Client checks use their own trust configuration for the test CA and verify the SAN.
+
+The focused HTTPS suite passed **89 checks**. The full offline regression exited **0** in **104.37 seconds** with **1,468 passes**, including the complete **1,379-check** foundation baseline and all **89** HTTPS checks. The baseline includes **31** plain LAN HTTP checks. There were zero failures and three Windows symlink privilege skips. The runner reported that the owned test processes exited. The fixture directory was empty and port 8080 was free afterward. These checks were automated on one Windows host with Temurin JDK 25.0.5.1.
+
+The next stage is Phase 9E.4. Agree on the HTTPS-only session boundary before wiring routes. Define secure cookie transport, rotation and revocation, exact Origin and CSRF checks, and generic login failures with bounded throttling. Review authorization for every reader and administrator route before exposing any collection data. Physical, multi-device certificate trust and network acceptance remain pending in Phase 10B.
