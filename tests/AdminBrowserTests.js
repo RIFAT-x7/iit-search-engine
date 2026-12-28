@@ -1100,7 +1100,7 @@ async function main() {
     await test("Manager markup and styles provide keyboard, mobile and safe form boundaries", async () => {
         assert.match(html, /class="skip-link"/); assert.match(html, /aria-live="polite"/);
         assert.match(html, /id="replacement-heading" tabindex="-1"/);
-        assert.match(html, /href="\/">← Back to Search/);
+        assert.match(html, /data-nav-search href="\/">Search<\/a>/);
         assert.match(html, /type="file" accept="\.txt,text\/plain"/);
         assert.match(css, /@media \(max-width: 850px\)/); assert.match(css, /@media \(max-width: 620px\)/);
         assert.match(html, /href="\/styles.css"/); assert.match(html, /src="\/admin.js" defer/);

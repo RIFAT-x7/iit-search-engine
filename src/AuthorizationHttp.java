@@ -62,7 +62,7 @@ final class AuthorizationHttp implements HttpHandler {
         routes.put("/logout", new Route(Access.SESSION, Target.LOGOUT, List.of("POST"), false));
         routes.put("/session", new Route(Access.SESSION, Target.SESSION, List.of("GET"), false));
         routes.put("/admin/accounts", new Route(Access.ADMINISTRATOR, Target.ACCOUNTS, List.of("GET", "POST"), true));
-        for (String path : List.of("/", "/auth.js", "/styles.css")) {
+        for (String path : List.of("/", "/auth.js", "/styles.css", "/ui.js")) {
             routes.put(path, new Route(Access.PUBLIC, Target.READ, List.of("GET"), false));
         }
         for (String path : List.of("/search.html", "/reader.html", "/admin.html", "/app.js", "/reader.js",

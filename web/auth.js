@@ -74,6 +74,7 @@ window.IitAuth = (() => {
     let busy = false;
 
     function render(identity, message = "") {
+        globalThis.IitUi?.navigation(identity);
         form.hidden = Boolean(identity);
         session.hidden = !identity;
         navigation.hidden = identity?.role !== "ADMINISTRATOR";

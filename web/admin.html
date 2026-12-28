@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#101a33">
     <title>Document Manager — IIT Search Engine</title>
     <link rel="stylesheet" href="/styles.css">
+    <script src="/ui.js" defer></script>
     <link rel="stylesheet" href="/admin.css">
     <script src="/document-ui.js" defer></script>
     <script src="/admin.js" defer></script>
@@ -14,13 +15,18 @@
     <a class="skip-link" href="#main-content">Skip to document management</a>
     <div class="masthead">
         <header class="site-header shell">
-            <a class="brand" href="/" aria-label="IIT Search Engine home"><span class="brand-emblem" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M8 5h11l5 5v10M8 5v22h9M19 5v6h6M12 15h6M12 19h3"/><circle cx="22" cy="23" r="5"/><path d="m26 27 3 3"/></svg></span><span><strong>IIT Search Engine</strong><span class="brand-subtitle">Academic Document Discovery</span></span></a>
-            <span id="manager-collection" class="prototype-badge">Managed collection</span>
+            <a class="brand" href="/" aria-label="IIT Search Engine home"><span class="brand-emblem" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M8 5h11l5 5v10M8 5v22h9M19 5v6h6M12 15h6M12 19h3"/><circle cx="22" cy="23" r="5"/><path d="m26 27 3 3"/></svg></span><span><strong>IIT Search Engine</strong><span class="brand-subtitle">INSTITUTE OF INFORMATION TECHNOLOGY</span></span></a>
+            <nav class="workspace-nav" aria-label="Main navigation">
+                <a data-nav-search href="/">Search</a>
+                <a data-nav-manager aria-current="page" href="/admin.html" hidden>Manager</a>
+                <a data-nav-account href="/" hidden>Account</a>
+            </nav>
+            <span id="manager-collection" class="visually-hidden">Managed collection</span>
         </header>
         <div class="admin-heading shell"><p class="eyebrow">Keep knowledge within reach</p><h1>Document <em>Manager.</em></h1><p class="hero-description">Maintain the collection. Keep search up to date.</p></div>
     </div>
     <main id="main-content" class="shell admin-main" tabindex="-1">
-        <nav class="admin-navigation" aria-label="Manager navigation"><a href="/">← Back to Search</a><button id="lock-admin" type="button" hidden>Lock administration</button></nav>
+        <nav class="admin-navigation" aria-label="Manager actions"><button id="lock-admin" type="button" hidden>Lock administration</button></nav>
         <p id="admin-status" class="admin-status" role="status" aria-live="polite" aria-atomic="true" data-state="initial">Unlock to manage this server's document collection.</p>
         <section id="access-panel" class="admin-card access-card" aria-labelledby="access-heading">
             <div class="section-heading"><div><p class="eyebrow">01 / Administrator access</p><h2 id="access-heading">A key to your collection</h2></div><span class="collection-badge">Localhost only</span></div>

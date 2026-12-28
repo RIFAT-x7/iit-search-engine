@@ -118,12 +118,12 @@ try {
     if ([Environment]::GetEnvironmentVariables('Process').Contains('IIT_LAN_TEST_ADDRESS')) { Assert-FreePort }
     & (Join-Path $PSScriptRoot 'StartClassicalRetrievalAcceptance.ps1') -SmokeTest -TestClassPath $testPath
 
-    foreach ($asset in 'web/app.js', 'web/highlight.js', 'web/document-ui.js', 'web/reader.js', 'web/admin.js', 'web/auth.js',
+    foreach ($asset in 'web/app.js', 'web/highlight.js', 'web/document-ui.js', 'web/reader.js', 'web/admin.js', 'web/auth.js', 'web/ui.js', 'tests/SharedUiTests.js',
             'tests/BrowserClientTests.js', 'tests/HighlightPresentationTests.js', 'tests/AdminBrowserTests.js', 'tests/AuthBrowserTests.js') {
         & $node --check $asset
         if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed: $asset" }
     }
-    foreach ($suite in 'BrowserClientTests.js', 'HighlightPresentationTests.js', 'AdminBrowserTests.js', 'AuthBrowserTests.js') {
+    foreach ($suite in 'BrowserClientTests.js', 'HighlightPresentationTests.js', 'AdminBrowserTests.js', 'AuthBrowserTests.js', 'SharedUiTests.js') {
         Write-Host "Node suite $suite"
         & $node (Join-Path $PSScriptRoot $suite)
         if ($LASTEXITCODE -ne 0) { throw "Node suite failed: $suite" }

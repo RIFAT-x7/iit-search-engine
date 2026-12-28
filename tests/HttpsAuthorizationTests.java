@@ -248,7 +248,7 @@ public final class HttpsAuthorizationTests {
 
     private static void endpointMatrix(Client c, String admin, String adminCsrf, String reader, String readerCsrf)
             throws IOException {
-        for (String path : List.of("/", "/auth.js", "/styles.css", "/ready")) {
+        for (String path : List.of("/", "/auth.js", "/styles.css", "/ui.js", "/ready")) {
             check(c.get(path, "").status() == 200 && c.get(path, reader).status() == 200
                     && c.get(path, admin).status() == 200, "public GET matrix " + path);
         }
@@ -281,10 +281,13 @@ public final class HttpsAuthorizationTests {
                     "administrator mutation matrix reaches input checks only for the administrator " + rule);
         }
         for (String path : List.of("/search/", "/%73earch", "/document/%74ext", "/admin/documents/", "/admin//accounts",
-                "/admin/./accounts", "/health")) {
+                "/admin/./accounts", "/health", "/%75i.js", "/ui.js/")) {
             check(c.get(path, "").status() == 404 && c.get(path, reader).status() == 404
                     && c.get(path, admin).status() == 404, "unregistered route spelling remains closed " + path);
         }
+        check(c.get("/reader.html?name=fixture.txt", reader).body().contains("data-reader-view=\"true\"")
+                && !c.get("/reader.html?name=fixture.txt", admin).body().contains("data-reader-view=\"true\""),
+                "reader shell receives only its navigation hint");
         check(c.send("HEAD", "/session", reader, "", "", null).status() == 405,
                 "unsupported read method does not return authenticated session data");
         check(c.send("OPTIONS", "/admin/accounts", admin, adminCsrf, c.origin(), null).status() == 405,

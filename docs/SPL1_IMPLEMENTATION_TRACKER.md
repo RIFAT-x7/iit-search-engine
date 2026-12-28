@@ -8,7 +8,7 @@ Use **Not Started**, **In Progress**, **Completed**, **Blocked** and **Deferred*
 | Phase 9D filtering, rename and dashboard | R04, R12–R14 | Completed | Completed for Phase 9D | Completed for the student-operated Phase 9D build |
 | Six explicit modes, English UI with bilingual search, retained capacity | R15, R17, R20 | Completed | Completed through Phase 9D | Not Started for final build |
 | Phase 9E accounts, reader provisioning, roles, visibility, authenticated HTTPS LAN | R06–R12, R19 | Completed for local acceptance through Phase 9E.6. | Completed locally. 1,810 offline regression passes with three Windows symlink privilege skips. [Security acceptance](PHASE_9E_SECURITY_ACCEPTANCE.md) | Physical and final-build acceptance pending in Phase 10B. |
-| Phase 10A polished interface and feasible original previews | R16, R18 | Not Started | Not Started | Not Started |
+| Phase 10A polished interface and feasible original previews | R16, R18 | In Progress. Phase 10A.1 implements the shared shell and search experience. | See the [Phase 10A.1 record](PHASE_10A_DESIGN_SEARCH.md). | Student visual acceptance pending. |
 | Phase 10B physical LAN and full authorization acceptance | R10–R11, R19, R21 | Not Started | Not Started | Not Started |
 | Phase 10C reproducible delivery and release | R22 | Not Started | Not Started | Not Started |
 | Demonstration, backup inventory and technical explanation | R21 | In Progress | Not Started for final build | Not Started |

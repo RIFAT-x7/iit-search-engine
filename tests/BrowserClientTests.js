@@ -350,6 +350,13 @@ async function main() {
         assert.match(html, /<input type="search"[^>]*name="q"[^>]*required>/);
         assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML/);
     });
+    await test("Primary query precedes the mode choices and filters remain in the submitted form", () => {
+        const html = fs.readFileSync("web/index.html", "utf8");
+        const form = html.match(/<form id="search-form"[\s\S]+?<\/form>/)[0];
+        assert(form.indexOf('id="query"') < form.indexOf('class="search-modes"'));
+        assert(form.indexOf('id="search-category"') < form.indexOf('type="submit"'));
+    });
+
     await test("Native form lists all six modes and keeps Boolean help and a single default", async () => {
         const html = fs.readFileSync("web/index.html", "utf8");
         assert.deepEqual([...html.matchAll(/type="radio" name="mode" value="([^"]+)"/g)].map(match => match[1]),
@@ -1114,7 +1121,7 @@ async function main() {
                 assert.equal(download.attributes.download, undefined, "Server attachment header controls downloads");
                 assert.equal(open.attributes.tabindex, undefined, "Native href links remain keyboard-focusable");
                 assert.equal(item.children[3].textContent, "TXT · Indexed text");
-                assert.equal(item.textContent, names[i] + "Download OriginalPreview: Loading...TXT · Indexed text");
+                assert.equal(item.textContent, names[i] + "Download OriginalMatched passageLoading...TXT · Indexed text");
                 assert.doesNotMatch(item.textContent, /Score|12345/);
             }
         });
@@ -1169,7 +1176,7 @@ async function main() {
         await pending;
         assert.deepEqual(page.texts(), ["z.txt", "a.txt"]);
         assert.equal(page.list.children.length, 2);
-        assert.equal(page.list.textContent, "z.txtDownload OriginalPreview: Loading...TXT · Indexed texta.txtDownload OriginalPreview: Loading...TXT · Indexed text");
+        assert.equal(page.list.textContent, "z.txtDownload OriginalMatched passageLoading...TXT · Indexed texta.txtDownload OriginalMatched passageLoading...TXT · Indexed text");
     });
     await test("Document links are progressively enhanced while the unchanged native GET still submits raw queries", async () => {
         const html = fs.readFileSync("web/index.html", "utf8");

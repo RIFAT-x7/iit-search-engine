@@ -266,7 +266,7 @@ public class SearchServer {
                         exchange.getResponseHeaders().set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
                     }
                 }
-                String text = readerView && "/search.html".equals(path)
+                String text = readerView && ("/search.html".equals(path) || "/reader.html".equals(path))
                         ? asset.content().replace("<body ", "<body data-reader-view=\"true\" ") : asset.content();
                 if (check.allowed()) { sendResponse(exchange, 200, text, asset.mediaType()); }
             } else if ("/health".equals(path)) {
@@ -329,7 +329,7 @@ public class SearchServer {
     private static Map<String, BrowserAsset> loadBrowserAssets(DocumentStore store, String mode) throws IOException {
         Map<String, BrowserAsset> assets = new HashMap<>();
         loadBrowserAsset(assets, "index.html", "/", mode);
-        for (String file : List.of("app.js", "styles.css", "reader.html", "reader.js", "highlight.js", "document-ui.js")) {
+        for (String file : List.of("app.js", "styles.css", "ui.js", "reader.html", "reader.js", "highlight.js", "document-ui.js")) {
             loadBrowserAsset(assets, file, "/" + file, mode);
         }
         if (store != null) {

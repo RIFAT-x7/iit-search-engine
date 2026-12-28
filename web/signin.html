@@ -5,18 +5,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Sign in — IIT Search Engine</title>
     <link rel="stylesheet" href="/styles.css">
+    <script src="/ui.js" defer></script>
     <script src="/auth.js" defer></script>
 </head>
-<body>
-    <main class="shell">
-        <h1>IIT Search Engine</h1>
+<body class="account-page">
+    <a class="skip-link" href="#main-content">Skip to account</a>
+    <div class="masthead">
+        <header class="site-header shell">
+            <a class="brand" href="/"><span class="brand-index" aria-hidden="true">IIT</span><span><strong>IIT Search Engine</strong><span class="brand-subtitle">INSTITUTE OF INFORMATION TECHNOLOGY</span></span></a>
+            <nav class="workspace-nav" aria-label="Main navigation"><a data-nav-search href="/search.html" hidden>Search</a><a data-nav-manager href="/admin.html" hidden>Manager</a><a href="/" aria-current="page">Account</a></nav>
+        </header>
+    </div>
+    <main class="shell account-workspace" id="main-content" tabindex="-1">
+        <h1>Your account</h1>
         <p id="auth-status" role="status" aria-live="polite"></p>
         <form id="signin-form" action="/login" method="post" hidden>
+            <h2>Sign in</h2>
             <label for="account-username">Username</label>
             <input id="account-username" autocomplete="username" maxlength="32" required>
             <label for="account-password">Password</label>
             <input id="account-password" type="password" autocomplete="current-password" maxlength="256" required>
-            <button type="submit">Sign in</button>
+            <button class="button-primary" type="submit">Sign in</button>
         </form>
         <section id="account-session" hidden>
             <p id="session-identity"></p>

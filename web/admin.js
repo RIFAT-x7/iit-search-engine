@@ -919,7 +919,11 @@
     }
     async function remove(name) {
         if (!canChange() || !names.includes(name)) { return; }
-        if (!window.confirm('Delete "' + name + '"? It will be removed from the collection and search results.')) { return; }
+        const question = 'Delete "' + name + '"? It will be removed from the collection and search results.';
+        const confirmed = globalThis.IitUi
+            ? await IitUi.confirm(question, "Delete document")
+            : window.confirm(question);
+        if (!confirmed || !canChange() || !names.includes(name)) { return; }
         await mutate("DELETE", name);
     }
     byId("inventory-category").addEventListener("change", () => { renderInventory(); controls(); });

@@ -309,6 +309,16 @@ async function main() {
         const invalid = await reader("?name=../a.txt");
         assert.equal(invalid.elements["reader-status"].attributes["data-state"], "error");
     });
+    await test("Reader wraps mixed Bangla and English while preserving verified highlights", async () => {
+        const source = "বাংলা library ও গবেষণা";
+        const page = await reader("?" + new URLSearchParams({ name: "গবেষণা.txt", q: "বাংলা", mode: "keyword" }), source);
+        const content = page.elements["document-text"];
+        assert.equal(content.textContent, source);
+        assert.deepEqual(content.children.filter(node => node.tagName === "mark").map(node => node.textContent), ["বাংলা"]);
+        const html = fs.readFileSync("web/reader.html", "utf8");
+        assert.match(html, /<pre id="document-text" dir="auto"/);
+        assert.match(fs.readFileSync("web/styles.css", "utf8"), /#document-text[^}]*overflow-wrap:\s*anywhere/);
+    });
     await test("Shared design preserves skip links, local assets and reduced-motion support", () => {
         for (const [file, target] of [["web/index.html", "main-content"], ["web/reader.html", "document-text"]]) {
             const html = fs.readFileSync(file, "utf8");

@@ -446,7 +446,7 @@ public class AdminHttpTests {
                 assertPageMode("/?mode=managed", "index.html", "managed-mixed");
                 assertPageMode("/admin.html?mode=default", "admin.html", "managed-mixed");
                 for (String file : List.of("app.js", "styles.css", "reader.html", "reader.js",
-                        "highlight.js", "document-ui.js", "admin.js", "admin.css")) {
+                        "highlight.js", "document-ui.js", "ui.js", "admin.js", "admin.css")) {
                     var asset = get("/" + file);
                     status(asset, 200);
                     check(Arrays.equals(asset.body(), Files.readAllBytes(Path.of("web", file))), "Wrong asset bytes for " + file);
@@ -458,7 +458,7 @@ public class AdminHttpTests {
                     }
                 }
                 for (String path : List.of("/", "/app.js", "/styles.css", "/reader.html", "/reader.js",
-                        "/highlight.js", "/document-ui.js", "/admin.html", "/admin.js", "/admin.css")) {
+                        "/highlight.js", "/document-ui.js", "/ui.js", "/admin.html", "/admin.js", "/admin.css")) {
                     var rejection = request("POST", path, null, true, null);
                     status(rejection, 405);
                     check(header(rejection, "Allow").equals("GET"), "Browser asset Allow");

@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#101a33">
     <title>Text Document Reader — IIT Search Engine</title>
     <link rel="stylesheet" href="/styles.css">
+    <script src="/ui.js" defer></script>
     <script src="/highlight.js" defer></script>
     <script src="/document-ui.js" defer></script>
     <script src="/reader.js" defer></script>
@@ -14,8 +15,13 @@
     <a class="skip-link" href="#document-text">Skip to document text</a>
     <div class="masthead">
         <header class="site-header shell">
-            <a class="brand" href="/" aria-label="IIT Search Engine home"><span class="brand-emblem" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M8 5h11l5 5v10M8 5v22h9M19 5v6h6M12 15h6M12 19h3"/><circle cx="22" cy="23" r="5"/><path d="m26 27 3 3"/></svg></span><span><strong>IIT Search Engine</strong><span class="brand-subtitle">Academic Document Discovery</span></span></a>
-            <span class="prototype-badge">SPL-1 <span aria-hidden="true">/</span> Document reader</span>
+            <a class="brand" href="/" aria-label="IIT Search Engine home"><span class="brand-emblem" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M8 5h11l5 5v10M8 5v22h9M19 5v6h6M12 15h6M12 19h3"/><circle cx="22" cy="23" r="5"/><path d="m26 27 3 3"/></svg></span><span><strong>IIT Search Engine</strong><span class="brand-subtitle">INSTITUTE OF INFORMATION TECHNOLOGY</span></span></a>
+            <nav class="workspace-nav" aria-label="Main navigation">
+                <a data-nav-search href="/">Search</a>
+                <a data-nav-manager href="/admin.html" hidden>Manager</a>
+                <a data-nav-account href="/" hidden>Account</a>
+                <span aria-current="page">Reader</span>
+            </nav>
         </header>
         <div class="reader-heading shell"><p class="eyebrow">Document text</p><h1 id="document-name">Text Document Reader</h1><p class="hero-description">Read the indexed text or download the original file.</p></div>
     </div>
@@ -23,13 +29,13 @@
         <nav class="reader-actions" aria-label="Document actions"><a href="/" class="back-link">← Back to Search</a><div class="reader-file-actions"><a id="view-raw" hidden>View Raw Text</a><a id="download-original" hidden>Download Original</a></div></nav>
         <section class="document-sheet" aria-label="Indexed document">
             <div class="document-toolbar"><span id="document-format" class="collection-badge">Indexed document</span><p id="reader-status" role="status" aria-live="polite" data-state="loading">Loading document…</p></div>
-            <pre id="document-text" aria-label="Indexed document text" aria-busy="true" tabindex="-1"></pre>
+            <pre id="document-text" dir="auto" aria-label="Indexed document text" aria-busy="true" tabindex="-1"></pre>
         </section>
         <aside class="reader-note"><span class="note-dot" aria-hidden="true"></span><p>Highlights show verified matching tokens. Advanced Search conditions apply across the whole
             document; highlighted words need not occur together in one passage. Extracted PDF and DOCX text may differ from the original page layout. Downloads preserve the original indexed file.</p></aside>
         <noscript><p class="noscript-note">This highlighted reader requires JavaScript. Return to Search for the native form;
             the text and download endpoints are still available.</p></noscript>
     </main>
-    <footer class="site-footer shell"><span>IIT Search Engine <span aria-hidden="true">·</span> Academic prototype</span><span>Localhost only.</span></footer>
+    <footer class="site-footer shell"><span>IIT Search Engine <span aria-hidden="true">·</span> Academic prototype</span></footer>
 </body>
 </html>

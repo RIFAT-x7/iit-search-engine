@@ -21,7 +21,7 @@ Phase 9D implementation for R01–R05 and R13–R14 is locally completed. The st
 | SPL1-R13 | `DocumentStore.relocate`, `IndexedContent`, `OrganizationManifest` | `DocumentOrganizationTests`, `AdminHttpTests`. Match original SHA-256, preserve extracted text/Bijoy/tags, reject collisions and resolve interruptions. |
 | SPL1-R14 | `OrganizationHttp.inventory`, `admin.js` | `AdminHttpTests`, `AdminBrowserTests.js`. Validate category counts, format/source counts, byte total and LAN denial. |
 | SPL1-R15 | `SearchEngine`, `ClassicalRetrieval`, `app.js` | Existing Java, HTTP and browser suites plus six-mode filtered regression. |
-| SPL1-R16 | Phase 10A | Verify clear sections, visible validation feedback, confirmations, hover and motion, searchable document selection, statistics visualizations, responsive design and accessibility. |
+| SPL1-R16 | Phase 10A.1 shared shell and search, later Phase 10A manager and reader batches | Phase 10A.1 covers shared navigation, confirmation and search presentation. Use its browser checklist for responsiveness, keyboard focus and motion. Manager sections, searchable document selection and statistics visualizations remain in the later manager batch. [Phase 10A.1 record](PHASE_10A_DESIGN_SEARCH.md) |
 | SPL1-R17 | `TextProcessor`, extraction pipeline, English browser views | `UnicodeRetrievalTests`, `DocumentOrganizationTests`, actual bilingual OCR check. |
 | SPL1-R18 | Phase 10A | Verify feasible authorized PDF/image previews, original download and controlled fallback. |
 | SPL1-R19 | `HttpsTransport`, `TlsIdentity`, `SearchServer` and `AuthorizationHttp` | The HTTPS suites verify trusted TLS, SAN, listener isolation and rollback, secure cookies, and direct URL policy on the test host. Phase 10B covers physical devices. |

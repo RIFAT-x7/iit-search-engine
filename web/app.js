@@ -31,6 +31,10 @@ function selectedMode() {
 }
 
 function showStatus(message, state) {
+    if (globalThis.IitUi) {
+        IitUi.status(statusMessage, message, state);
+        return;
+    }
     statusMessage.textContent = message;
     statusMessage.setAttribute("data-state", state);
 }
@@ -326,6 +330,7 @@ form.addEventListener("submit", async (event) => {
             open.setAttribute("target", "_blank");
             open.setAttribute("rel", "noopener noreferrer");
             open.setAttribute("aria-label", "Open " + result.filename + " in a new tab");
+            open.setAttribute("dir", "auto");
             const download = document.createElement("a");
             download.textContent = "Download Original";
             download.setAttribute("href", "/document/download?" + parameters.toString());
@@ -336,8 +341,9 @@ form.addEventListener("submit", async (event) => {
             const preview = document.createElement("div");
             preview.className = "result-preview";
             const label = document.createElement("span");
-            label.textContent = "Preview: ";
+            label.textContent = "Matched passage";
             const excerpt = document.createElement("span");
+            excerpt.setAttribute("dir", "auto");
             excerpt.textContent = "Loading...";
             excerpt.setAttribute("data-state", "loading");
             preview.appendChild(label);

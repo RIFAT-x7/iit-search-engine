@@ -42,7 +42,8 @@ try {
         @('/reader.html', 'text/html; charset=utf-8', 'web/reader.html'),
         @('/reader.js', 'text/javascript; charset=utf-8', 'web/reader.js'),
         @('/document-ui.js', 'text/javascript; charset=utf-8', 'web/document-ui.js'),
-        @('/highlight.js', 'text/javascript; charset=utf-8', 'web/highlight.js')
+        @('/highlight.js', 'text/javascript; charset=utf-8', 'web/highlight.js'),
+        @('/ui.js', 'text/javascript; charset=utf-8', 'web/ui.js')
     )) {
         Test-Case "Fixed asset $($asset[0]) has exact bytes and correct type" {
             $r = Send-Request $asset[0]
