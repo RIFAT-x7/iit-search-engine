@@ -135,9 +135,7 @@ public final class HttpsAuthorizationTests {
             admissionBoundary(root, bind, trust, new HttpsTransportTests.Credentials(store, pass));
             System.out.println("HTTPS authorization tests passed: " + passed);
         } finally {
-            try (var paths = Files.walk(root)) {
-                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) { Files.delete(path); }
-            }
+            auth.OwnedFixtureCleanup.delete(root);
         }
     }
 

@@ -37,6 +37,7 @@ public final class AuthenticationFoundationTests {
     public static void main(String[] args) throws Exception {
         Path root = Files.createTempDirectory("iit auth # ");
         try {
+            fixtureCleanup();
             passwords();
             bootstrapAndMigration(root);
             storageFailures(root);
@@ -47,12 +48,21 @@ public final class AuthenticationFoundationTests {
             benchmark();
             System.out.println("Authentication foundation tests passed: " + passed);
         } finally {
-            try (var paths = Files.walk(root)) {
-                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
-                    Files.delete(path);
-                }
-            }
+            OwnedFixtureCleanup.delete(root);
         }
+    }
+
+    private static void fixtureCleanup() throws IOException {
+        Path fixture = Files.createTempDirectory("iit-cleanup-check-");
+        Path child = Files.writeString(fixture.resolve("fixture.txt"), "fixture");
+        var childDos = Files.getFileAttributeView(child, java.nio.file.attribute.DosFileAttributeView.class);
+        var rootDos = Files.getFileAttributeView(fixture, java.nio.file.attribute.DosFileAttributeView.class);
+        if (childDos != null && rootDos != null) {
+            childDos.setReadOnly(true);
+            rootDos.setReadOnly(true);
+        }
+        OwnedFixtureCleanup.delete(fixture);
+        check(!Files.exists(fixture), "owned fixture cleanup removes read-only files and directory");
     }
 
     private static void passwords() throws Exception {

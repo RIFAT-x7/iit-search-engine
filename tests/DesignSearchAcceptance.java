@@ -72,9 +72,7 @@ public final class DesignSearchAcceptance {
                 if (server.exitValue() != 0) { throw new IllegalStateException("Fixture server failed."); }
             }
         } finally {
-            try (var files = Files.walk(fixture)) {
-                for (Path file : files.sorted(java.util.Comparator.reverseOrder()).toList()) { Files.delete(file); }
-            }
+            auth.OwnedFixtureCleanup.delete(fixture);
         }
     }
 }

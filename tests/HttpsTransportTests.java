@@ -61,9 +61,7 @@ public final class HttpsTransportTests {
             lifecycle(fixtures, bind, valid, trust);
             System.out.println("HTTPS transport tests passed: " + passed);
         } finally {
-            try (var paths = Files.walk(fixtures)) {
-                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) { Files.delete(path); }
-            }
+            auth.OwnedFixtureCleanup.delete(fixtures);
         }
     }
 

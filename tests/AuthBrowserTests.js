@@ -56,6 +56,13 @@ function model({ page = true, identity = null } = {}) {
                 return respond(200, {});
             }
             if (path.startsWith("/admin/accounts")) {
+                if (options.method === "POST") {
+                    const actual = new Request("https://fixture.invalid" + path, options);
+                    const type = actual.headers.get("content-type");
+                    if (!/^application\/x-www-form-urlencoded(?:; charset=UTF-8)?$/i.test(type || "")) {
+                        return respond(415, {});
+                    }
+                }
                 return respond(200, { username: "fixture-reader", role: "READER", enabled: true });
             }
             return user ? respond(200, {}) : respond(401, {});
@@ -152,6 +159,17 @@ async function run() {
     check(create.path === "/admin/accounts" && create.method === "POST" && create.headers.get("X-IIT-CSRF") === csrf
         && new URLSearchParams(create.body).get("password") === fixturePassword && management["managed-password"].value === "",
         "account provisioning sends the password in the protected body and clears the field");
+    check(management["account-management-status"].textContent.includes("fixture-reader"),
+        "browser form encoding is accepted for account creation");
+    for (const action of ["reset", "disable", "enable", "role"]) {
+        management["account-action"].value = action;
+        management["account-action"].listeners.change();
+        management["managed-password"].value = fixturePassword;
+        management["managed-role"].value = "READER";
+        await management["account-management-form"].listeners.submit({ preventDefault() {} });
+        check(management["account-management-status"].textContent.includes("fixture-reader"),
+            action + " account request uses an accepted media type");
+    }
     manager.events.pagehide({});
     manager.events.pageshow({ persisted: true });
     check(manager.document.body.hidden && manager.reloads() === 1, "restored account controls are also concealed");

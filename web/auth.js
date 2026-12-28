@@ -174,7 +174,8 @@ window.IitAuth = (() => {
                     if (action.value === "role") { body.set("role", role.value); }
                     if (!passwordField.hidden) { body.set("password", newPassword.value); }
                     newPassword.value = "";
-                    response = await request("/admin/accounts", { method: "POST", body });
+                    response = await request("/admin/accounts", { method: "POST",
+                        headers: { "Content-Type": "application/x-www-form-urlencoded" }, body });
                 }
                 if (!response.ok) {
                     feedback.textContent = "Account request rejected. Check the account and try again.";
