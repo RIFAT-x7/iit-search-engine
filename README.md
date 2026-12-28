@@ -17,8 +17,10 @@ them to public or supervisor-authorized IIT documents.
 Phase 9E.1 and 9E.2 add a local SQLite account store, Argon2id password hashing,
 an interactive bootstrap CLI and Java account and session services. Managed
 startup verifies initialized account storage before opening listeners. Phase
-9E.3 adds opt-in HTTPS for `GET /ready` on a private interface. Browser sign-in
-and HTTP authorization remain pending. [Setup, backup and recovery](docs/PHASE_9E_AUTH_FOUNDATION.md)
+9E.3 adds HTTPS readiness on a private interface. Phase 9E.4 adds an
+authenticated HTTPS deployment with browser sign-in. Administrators can use
+the collection and Manager. Readers can sign in and view their own session.
+[Setup, backup and recovery](docs/PHASE_9E_AUTH_FOUNDATION.md)
 
 For HTTPS, set `IIT_HTTPS_BIND`, `IIT_HTTPS_PORT`, `IIT_HTTPS_HOST` and
 `IIT_HTTPS_KEYSTORE` before the normal server launch. Use an external
@@ -26,6 +28,12 @@ MAC-protected PKCS12 file containing the server certificate and key. The
 password is read from a no-echo prompt or the file selected by
 `IIT_HTTPS_PASSWORD_FILE`. Visit `https://<host>:<port>/ready` using a client
 that trusts the issuing CA and verifies the advertised name. [Certificate provisioning and client trust](docs/PHASE_9E_AUTH_FOUNDATION.md#phase-9e3-transport-and-provisioning)
+
+For authenticated HTTPS, bootstrap the account database, set
+`IIT_HTTPS_AUTH=enabled`, and launch with `--managed`, `--managed-mixed` or
+`--managed-bijoy-doc`. Open `https://<host>:<port>/` to sign in. This mode
+refuses `--managed-lan` and runs only the HTTPS listener. Reader collection
+access is scheduled for Phase 9E.5. [Authenticated HTTPS setup and route policy](docs/PHASE_9E_AUTH_FOUNDATION.md#phase-9e4-authenticated-https-deployment)
 
 The current browser and HTTP JSON API support ranked keyword search with optional
 optimized Top-K selection, exact phrase retrieval, explicit Boolean AND/OR,

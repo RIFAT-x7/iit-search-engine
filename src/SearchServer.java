@@ -2,6 +2,10 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import auth.AccountStore;
+import auth.AccountManagementService;
+import auth.AuthenticationService;
+import auth.PasswordHasher;
+import auth.SessionService;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -11,6 +15,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +60,11 @@ public class SearchServer {
     }
 
     static RunningServer start(String[] args, DocumentOcr testExtraction) throws IOException {
+        return start(args, testExtraction, Clock.systemUTC(), SessionService.Policy.DEFAULT);
+    }
+
+    static RunningServer start(String[] args, DocumentOcr testExtraction, Clock clock,
+                               SessionService.Policy sessionPolicy) throws IOException {
         LanAccess lan = null;
         boolean bijoyDoc = args.length == 1 && "--managed-bijoy-doc".equals(args[0]);
         String collection;
@@ -79,11 +89,17 @@ public class SearchServer {
         HttpsTransport transport = HttpsTransport.configure(System.getenv());
         boolean mixed = bijoyDoc || lan != null || "data/managed-mixed".equals(collection);
         boolean managed = mixed || "data/managed".equals(collection);
-        String token = managed ? System.getenv("IIT_SEARCH_ADMIN_TOKEN") : null;
+        boolean authenticated = transport != null && transport.authenticated();
+        if (authenticated && (!managed || lan != null)) {
+            throw new IllegalArgumentException("Authenticated HTTPS requires a managed mode without legacy LAN HTTP.");
+        }
+        String token = managed && !authenticated ? System.getenv("IIT_SEARCH_ADMIN_TOKEN") : null;
+        AccountStore accounts = null;
         if (managed) {
-            AdminDocumentHandler.validateToken(token);
+            if (!authenticated) { AdminDocumentHandler.validateToken(token); }
             try {
-                AccountStore.validateIfPresent(Path.of("."));
+                if (authenticated) { accounts = AccountStore.open(Path.of(".")); }
+                else { AccountStore.validateIfPresent(Path.of(".")); }
             } catch (IOException invalidStorage) {
                 throw new AccountStorageStartupException(invalidStorage);
             }
@@ -140,28 +156,41 @@ public class SearchServer {
             if (extraction != null && mixed) { collectionMode += "-ocr"; }
             Map<String, BrowserAsset> assets = loadBrowserAssets(store, collectionMode);
             Map<String, BrowserAsset> readerAssets = lan == null ? null : loadBrowserAssets(null, "lan-read");
-            local = Listener.prepare(HttpServer.create());
-            serveReads(local.server(), engine, assets, null, accepting);
+            if (!authenticated) {
+                local = Listener.prepare(HttpServer.create());
+                serveReads(local.server(), engine, assets, null, accepting);
+            }
             if (lan != null) {
                 reader = Listener.prepare(HttpServer.create());
                 serveReads(reader.server(), engine, readerAssets, lan, accepting);
             }
             if (store != null) {
-                admin = new AdminDocumentHandler(store, token, worker);
-                local.server().createContext("/admin/", whenAccepting(accepting, admin));
+                admin = authenticated ? AdminDocumentHandler.forHttps(store, worker)
+                        : new AdminDocumentHandler(store, token, worker);
+                if (local != null) { local.server().createContext("/admin/", whenAccepting(accepting, admin)); }
             }
             if (transport != null) {
-                https = Listener.prepare(transport.prepare(accepting::get));
+                if (authenticated) {
+                    var sessions = new SessionService(accounts, clock, sessionPolicy);
+                    var passwords = new PasswordHasher();
+                    var auth = new AuthenticationService(sessions, passwords, clock, AuthenticationService.AttemptPolicy.DEFAULT);
+                    var management = new AccountManagementService(sessions, passwords);
+                    var gate = new AuthorizationHttp(transport, auth, sessions, management, clock,
+                            readHandler(engine, authenticatedAssets(assets, collectionMode), null), admin);
+                    https = Listener.prepare(transport.prepare(accepting::get, gate));
+                } else {
+                    https = Listener.prepare(transport.prepare(accepting::get));
+                }
             }
             // Start each bound dispatcher so rollback releases its socket on Windows.
             // Handlers stay closed until every requested listener has started.
-            local.start(LOCAL);
+            if (local != null) { local.start(LOCAL); }
             if (reader != null) { reader.start(lan.socket()); }
             if (https != null) { https.start(transport.socket()); }
             RunningServer running = new RunningServer(local, reader, https, accepting, store, worker, admin, ocr);
             running.installShutdownHook();
             accepting.set(true);
-            System.out.println("Listening on http://127.0.0.1:8080");
+            if (local != null) { System.out.println("Listening on http://127.0.0.1:8080"); }
             if (lan != null) { System.out.println("LAN read-only listener on " + lan.origin()); }
             if (transport != null) { System.out.println("HTTPS readiness on " + transport.origin() + "/ready"); }
             return running;
@@ -204,7 +233,11 @@ public class SearchServer {
 
     private static void serveReads(HttpServer server, SearchEngine engine,
                                    Map<String, BrowserAsset> assets, LanAccess lan, AtomicBoolean accepting) {
-        server.createContext("/", whenAccepting(accepting, exchange -> {
+        server.createContext("/", whenAccepting(accepting, readHandler(engine, assets, lan)));
+    }
+
+    private static HttpHandler readHandler(SearchEngine engine, Map<String, BrowserAsset> assets, LanAccess lan) {
+        return exchange -> {
             try {
                 if (lan != null && !lan.allows(exchange)) {
                     exchange.sendResponseHeaders(403, -1);
@@ -225,7 +258,9 @@ public class SearchServer {
                     if (path.startsWith("/admin.")) {
                         exchange.getResponseHeaders().set("Cache-Control", "no-store");
                         exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
-                        exchange.getResponseHeaders().set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+                        if (!exchange.getResponseHeaders().containsKey("Content-Security-Policy")) {
+                            exchange.getResponseHeaders().set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+                        }
                     }
                     sendResponse(exchange, 200, asset.content(), asset.mediaType());
                 } else if ("/health".equals(path)) {
@@ -263,10 +298,29 @@ public class SearchServer {
             } finally {
                 exchange.close();
             }
-        }));
+        };
     }
 
     private record BrowserAsset(String content, String mediaType) { }
+
+    private static Map<String, BrowserAsset> authenticatedAssets(Map<String, BrowserAsset> legacy, String mode)
+            throws IOException {
+        var assets = new HashMap<>(legacy);
+        assets.put("/search.html", sessionPage(assets.get("/")));
+        assets.put("/reader.html", sessionPage(assets.get("/reader.html")));
+        var manager = sessionPage(assets.get("/admin.html"));
+        assets.put("/admin.html", new BrowserAsset(manager.content().replace("id=\"access-panel\"", "id=\"access-panel\" hidden"),
+                manager.mediaType()));
+        loadBrowserAsset(assets, "signin.html", "/", mode);
+        loadBrowserAsset(assets, "auth.js", "/auth.js", mode);
+        return Map.copyOf(assets);
+    }
+
+    private static BrowserAsset sessionPage(BrowserAsset asset) {
+        return new BrowserAsset(asset.content()
+                .replaceFirst("(?m)^    <script", "    <script src=\"/auth.js\" defer></script>\n    <script")
+                .replace("<body", "<body data-https-auth=\"true\""), asset.mediaType());
+    }
 
     private static Map<String, BrowserAsset> loadBrowserAssets(DocumentStore store, String mode) throws IOException {
         Map<String, BrowserAsset> assets = new HashMap<>();
@@ -396,15 +450,15 @@ public class SearchServer {
             if (https != null) { https.stop(); }
             if (ocr != null) { ocr.close(); }
             if (reader != null) { reader.stop(); }
-            local.stop();
+            if (local != null) { local.stop(); }
             try {
                 if (https != null) { https.awaitTermination(); }
                 if (reader != null) { reader.awaitTermination(); }
-                local.awaitTermination();
+                if (local != null) { local.awaitTermination(); }
             } catch (InterruptedException interrupted) {
                 if (https != null) { https.workers().shutdownNow(); }
                 if (reader != null) { reader.workers().shutdownNow(); }
-                local.workers().shutdownNow();
+                if (local != null) { local.workers().shutdownNow(); }
                 Thread.currentThread().interrupt();
             } finally {
                 try {

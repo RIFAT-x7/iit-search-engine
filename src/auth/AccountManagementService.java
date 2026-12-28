@@ -19,6 +19,12 @@ public final class AccountManagementService {
         return Optional.ofNullable(sessions.store().findById(Objects.requireNonNull(id)));
     }
 
+    public Optional<Account> findByUsername(String adminToken, String username) throws IOException {
+        requireAdministrator(adminToken);
+        var found = sessions.store().findByName(Usernames.normalize(username));
+        return found == null ? Optional.empty() : Optional.of(found.account());
+    }
+
     public Account createReader(String adminToken, String username, char[] password) throws IOException {
         Account actor = requireAdministrator(adminToken);
         String normalized = Usernames.normalize(username);

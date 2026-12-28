@@ -1,9 +1,11 @@
+const readerRequest = (path, options) => globalThis.IitAuth?.request(path, options) ?? fetch(path, options);
+
 async function loadMatchedTerms(name, query, mode, category) {
     if (!query?.trim()) { return []; }
     try {
         const parameters = new URLSearchParams({ q: query, mode });
         if (category) { parameters.set("category", category); }
-        const response = await fetch("/search?" + parameters.toString());
+        const response = await readerRequest("/search?" + parameters.toString());
         if (!response.ok) { return []; }
         const data = await response.json();
         return data.results.find(result => result.filename === name)?.matchedTerms ?? [];
@@ -36,7 +38,7 @@ async function loadDocument() {
         heading.textContent = name;
         const identifier = new URLSearchParams({ name });
         const format = DocumentUi.format(name);
-        const response = await fetch("/document/text?" + identifier.toString());
+        const response = await readerRequest("/document/text?" + identifier.toString());
         if (!response.ok) {
             showStatus(response.status === 404 ? "Document not found." : "Document unavailable.", "error");
             return;

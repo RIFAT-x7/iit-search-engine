@@ -1,0 +1,431 @@
+import auth.AccountFixture;
+import auth.SessionService;
+
+import javax.net.ssl.SSLContext;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.InetSocketAddress;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+public final class HttpsAuthorizationTests {
+    private static final String ADMIN_PASSWORD = "fixture admin secret 01";
+    private static final String READER_PASSWORD = "fixture বাংলা + reader 02 🔑";
+    private static final String NEW_PASSWORD = "fixture reader reset 03";
+    private static final String FIXTURE_TEXT = "protected fixture evidence";
+    private static final String SESSION = "__Host-IITSESSION";
+    private static final String PRELOGIN = "__Host-IITLOGIN";
+    private static final String FORM = "Content-Type: application/x-www-form-urlencoded\r\n";
+    private static int passed;
+
+    public static void main(String[] args) throws Exception {
+        if (args.length != 0) {
+            childMain(args);
+            return;
+        }
+        Path root = Files.createTempDirectory("iit-https-auth-").toAbsolutePath();
+        try {
+            String bind = HttpsTransportTests.testAddress();
+            int port = HttpsTransportTests.freePort(bind);
+            Path keys = Files.createDirectory(root.resolve("keys"));
+            Path pass = HttpsTransportTests.secret(keys.resolve("password.txt"), UUID.randomUUID().toString());
+            Path store = HttpsTransportTests.signedIdentity(keys, pass, bind);
+            var config = new HashMap<>(HttpsTransportTests.configuration(bind, port, bind,
+                    new HttpsTransportTests.Credentials(store, pass)));
+            config.put("IIT_HTTPS_AUTH", "enabled");
+
+            Path installation = Files.createDirectory(root.resolve("installation"));
+            Path web = Files.createDirectory(installation.resolve("web"));
+            try (var assets = Files.list(Path.of("web"))) {
+                for (Path asset : assets.filter(Files::isRegularFile).toList()) {
+                    Files.copy(asset, web.resolve(asset.getFileName()));
+                }
+            }
+            Path originals = Files.createDirectories(installation.resolve("data/managed"));
+            Files.writeString(originals.resolve("fixture.txt"), FIXTURE_TEXT);
+            Path log = installation.resolve("run.log");
+            Process uninitialized = child(installation, log, config, "uninitialized");
+            check(finish(uninitialized) == 0 && Files.readString(log).contains("Uninitialized storage refused"),
+                    "authenticated deployment refuses a missing account store");
+            check(!Files.exists(installation.resolve(".iit-auth")), "server does not implicitly bootstrap accounts");
+            free(new InetSocketAddress(bind, port), "HTTPS remains closed with no account store");
+            AccountFixture.initialize(installation, ADMIN_PASSWORD.toCharArray());
+            int lanPort;
+            try (var reserved = HttpsTransportTests.listening(new InetSocketAddress(bind, port))) {
+                lanPort = HttpsTransportTests.freePort(bind);
+            }
+            Process refused = child(installation, log, config, "lan-refused", bind, Integer.toString(lanPort));
+            check(finish(refused) == 0 && Files.readString(log).contains("Legacy LAN refused"),
+                    "authenticated deployment refuses the legacy LAN mode");
+            free(new InetSocketAddress(bind, lanPort), "legacy LAN port stays closed");
+            free(new InetSocketAddress("127.0.0.1", 8080), "legacy loopback port stays closed");
+
+            SSLContext trust = HttpsTransportTests.trust(keys.resolve("issuer.p12"), pass, "issuer");
+            var client = new Client(trust, bind, port);
+            Process running = child(installation, log, config, "serve");
+            try {
+                await(running, log, "Authenticated fixture ready");
+                boundary(client);
+                loginAndAuthorization(client, running, log);
+            } finally {
+                check(finish(running) == 0 && Files.readString(log).contains("Authenticated fixture stopped"),
+                        "authenticated server exits through its normal lifecycle");
+            }
+            free(new InetSocketAddress(bind, port), "authenticated HTTPS port is released");
+            free(new InetSocketAddress("127.0.0.1", 8080), "loopback port remains unused after HTTPS shutdown");
+            check(Files.readString(originals.resolve("fixture.txt")).equals(FIXTURE_TEXT),
+                    "original fixture survives tests");
+            System.out.println("HTTPS authorization tests passed: " + passed);
+        } finally {
+            try (var paths = Files.walk(root)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) { Files.delete(path); }
+            }
+        }
+    }
+
+    private static void boundary(Client c) throws Exception {
+        check(c.get("/ready", "").status() == 200, "readiness remains public");
+        check(c.get("/", "").body().contains("signin-form"), "public sign-in document");
+        check(c.get("/auth.js", "").status() == 200, "public sign-in script");
+        check(c.get("/session", "").status() == 401, "session discovery requires authentication");
+        check(c.get("/unknown", "").status() == 404 && c.get("/health", "").status() == 404, "unregistered routes closed");
+        check(c.send("POST", "/login/challenge", "", "", "X-IIT-Login: 1\r\n", null).status() == 403,
+                "login challenge rejects missing Origin");
+        check(c.send("POST", "/login/challenge", "", "", c.origin() + "Sec-Fetch-Site: cross-site\r\nX-IIT-Login: 1\r\n", null)
+                .status() == 403, "cross-site Fetch Metadata is refused");
+        check(c.send("POST", "/login/challenge", "", "", c.origin(), null).status() == 403, "login challenge requires custom header");
+        check(c.send("POST", "/login", "", "", c.origin() + FORM, credentials("fixture-admin", ADMIN_PASSWORD)).status() == 403,
+                "login requires a pre-authentication challenge");
+        check(c.get("/login/challenge", "").status() == 405, "GET cannot allocate a login challenge");
+        check(c.send("HEAD", "/login/challenge", "", "", "", null).status() == 405, "HEAD cannot allocate a login challenge");
+        check(c.get("/login?username=fixture-admin", "").status() == 405, "login rejects GET credentials");
+        check(c.send("GET", "/search?q=fixture", "", "", "X-Role: ADMINISTRATOR\r\nAuthorization: Bearer fixture\r\n", null)
+                .status() == 401, "untrusted headers do not confer identity");
+        var foreign = c.send("POST", "/login/challenge", "", "",
+                "Origin: https://unexpected.example\r\nX-Forwarded-Proto: https\r\nX-IIT-Login: 1\r\n", null);
+        check(foreign.status() == 403 && foreign.body().equals("{\"error\":\"Request forbidden.\"}"),
+                "foreign Origin receives a generic JSON denial regardless of forwarded headers");
+        expectConnectionRefused(() -> HttpsTransportTests.request(null, "127.0.0.1", 8080,
+                "127.0.0.1", null, "GET", "/search?q=fixture", "127.0.0.1:8080", ""));
+        try {
+            var plain = HttpsTransportTests.request(null, c.bind(), c.port(), c.bind(), null,
+                    "POST", "/login", c.authority(), FORM, credentials("fixture-admin", ADMIN_PASSWORD));
+            check(plain.status() >= 400 && !plain.headers().contains("Set-Cookie"), "plain requests cannot authenticate");
+        } catch (IOException disconnected) {
+            check(true, "TLS socket rejects plaintext");
+        }
+    }
+
+    private static void loginAndAuthorization(Client c, Process running, Path log) throws Exception {
+        Challenge proof = c.challenge();
+        check(c.login(proof, "fixture-admin", ADMIN_PASSWORD, "", "wrong").status() == 403, "bad pre-login CSRF rejected");
+        Challenge other = c.challenge();
+        check(c.login(proof, "fixture-admin", ADMIN_PASSWORD, "", other.csrf()).status() == 403, "pre-login token bound to cookie");
+        var failure = c.login(proof, "fixture-admin", "incorrect password 00", "", proof.csrf());
+        check(failure.status() == 401 && setting(failure, SESSION) == null, "incorrect password does not set a session");
+        check(c.login(proof, "fixture-admin", ADMIN_PASSWORD, "", proof.csrf()).status() == 403, "login challenge is single use");
+        check(c.login("missing-user", ADMIN_PASSWORD, "").body().equals(failure.body()), "unknown username uses generic failure");
+        Challenge malformed = c.challenge();
+        var oversized = c.login(malformed, "fixture-admin", "a".repeat(9000), "", malformed.csrf());
+        check(oversized.status() == 413, "login request body is bounded");
+
+        var login = c.login("fixture-admin", ADMIN_PASSWORD, "");
+        String admin = checkedCookie(login, SESSION, 28800);
+        check(!login.body().contains(admin) && !login.headers().contains("Location:"), "session credential appears only in Set-Cookie");
+        var discover = c.get("/session", admin);
+        check(discover.body().contains("\"username\":\"fixture-admin\"") && discover.body().contains("ADMINISTRATOR")
+                && !discover.body().contains("revision") && !discover.body().contains("password") && !discover.body().contains(admin),
+                "session identity omits internal account and token data");
+        String csrf = csrf(discover);
+        check(c.get("/session", admin).body().equals(discover.body()), "session-bound CSRF is stable for this sign-in");
+        check(c.send("GET", "/session", admin, "", "Cookie: " + SESSION + "=" + admin + "\r\n", null)
+                .status() == 401, "duplicate session cookies are rejected");
+        String replaced = checkedCookie(c.login("fixture-admin", ADMIN_PASSWORD, admin), SESSION, 28800);
+        check(!admin.equals(replaced) && c.get("/session", admin).status() == 401, "fresh login replaces and revokes prior session");
+        admin = replaced;
+        String newerCsrf = csrf(c.get("/session", admin));
+        check(!newerCsrf.equals(csrf), "session replacement rotates CSRF");
+        csrf = newerCsrf;
+
+        String create = "action=create&" + credentials("fixture-reader", READER_PASSWORD);
+        check(c.post("/admin/accounts", admin, "", create).status() == 403, "administrative mutation requires CSRF");
+        check(c.send("POST", "/admin/accounts", admin, csrf, FORM, create).status() == 403, "administrative mutation requires Origin");
+        check(c.post("/admin/accounts", admin, csrf, create).status() == 201, "administrator provisions a reader");
+        String reader = checkedCookie(c.login("fixture-reader", READER_PASSWORD, ""), SESSION, 28800);
+        String readerProof = csrf(c.get("/session", reader));
+        check(c.get("/session", reader).body().contains("READER"), "reader discovers their own identity");
+
+        for (String route : List.of("/search.html", "/reader.html?name=fixture.txt", "/admin.html", "/categories",
+                "/document/text?name=fixture.txt", "/document/view?name=fixture.txt", "/document/download?name=fixture.txt",
+                "/admin/documents?organization=1", "/admin/accounts?username=fixture-admin", "/app.js", "/admin.js",
+                "/search?q=fixture&mode=keyword", "/search?q=fixture&mode=phrase", "/search?q=fixture&mode=boolean",
+                "/search?q=fixture&mode=fuzzy", "/search?q=fixture&mode=prefix", "/search?q=fixture&mode=substring")) {
+            check(c.get(route, "").status() == 401, "anonymous route denied " + route);
+            var denied = c.get(route, reader);
+            check(denied.status() == 403 && !denied.body().contains(FIXTURE_TEXT), "reader route denied " + route);
+            check(c.get(route, admin).status() == 200, "administrator route permitted " + route);
+        }
+        check(c.get("/document/download?name=fixture.txt", admin).body().equals(FIXTURE_TEXT), "original download retains bytes");
+        check(c.get("/document/download?name=absent.txt", reader).body().equals(c.get("/document/download?name=fixture.txt", reader).body()),
+                "reader denial does not reveal file existence");
+        check(c.get("/search.html", admin).body().contains("data-https-auth=\"true\""), "HTTPS HTML installs browser session adapter");
+        check(c.get("/unknown", admin).status() == 404, "administrator cannot access unknown routes");
+        for (String endpoint : List.of("reservation", "discover", "preview", "commit", "discovery", "session")) {
+            String method = List.of("discovery", "session").contains(endpoint) ? "DELETE" : "POST";
+            check(c.send(method, "/admin/bijoy/" + endpoint, reader, readerProof, c.origin(), null)
+                    .status() == 403, "reader denied in existing Bijoy route " + endpoint);
+        }
+        check(c.post("/admin/accounts", admin, readerProof, "action=disable&username=fixture-reader").status() == 403,
+                "reader CSRF does not authorize admin session");
+        check(c.post("/admin/accounts", reader, readerProof, create).status() == 403, "reader cannot manage accounts");
+        for (String method : List.of("POST", "PUT", "PATCH", "DELETE")) {
+            check(c.send(method, "/admin/documents?name=second.txt", admin, "", c.origin(), null).status() == 403,
+                    "unsafe document method requires CSRF " + method);
+        }
+        check(c.send("PATCH", "/admin/documents?name=second.txt", admin, csrf, c.origin(), null).status() == 405,
+                "unregistered PATCH rejected with valid CSRF");
+        check(c.send("POST", "/admin/documents?name=second.txt", admin, csrf,
+                c.origin() + "Content-Type: text/plain; charset=utf-8\r\n", "fixture addition").status() == 201,
+                "HTTPS manager uses existing document upload");
+        check(c.post("/admin/organization", admin, csrf, "action=create-category&label=Fixture").status() == 200,
+                "HTTPS manager uses existing organization operation");
+        check(c.get("/categories", admin).body().contains("Fixture"), "organization mutation appears in protected read");
+        check(c.send("DELETE", "/admin/documents?name=second.txt", admin, csrf, c.origin(), null).status() == 200,
+                "administrator removes only the disposable added document");
+        check(c.post("/admin/accounts", admin, csrf, "action=disable&username=fixture-admin").status() == 409,
+                "last administrator protection survives HTTP integration");
+
+        concurrentRequests(c, admin, reader);
+        check(c.post("/admin/accounts", admin, csrf, "action=reset&" + credentials("fixture-reader", NEW_PASSWORD)).status() == 200,
+                "administrator resets reader password");
+        check(c.get("/session", reader).status() == 401, "revision change revokes reader session");
+        reader = checkedCookie(c.login("fixture-reader", NEW_PASSWORD, ""), SESSION, 28800);
+        check(c.post("/admin/accounts", admin, csrf, "action=role&username=fixture-reader&role=ADMINISTRATOR").status() == 200,
+                "explicit account role change is available to administrators");
+        check(c.get("/session", reader).status() == 401, "promotion invalidates prior reader credentials");
+        String promoted = checkedCookie(c.login("fixture-reader", NEW_PASSWORD, ""), SESSION, 28800);
+        check(c.get("/search?q=fixture", promoted).status() == 200, "new sign-in acquires the current administrator role");
+        check(c.post("/admin/accounts", admin, csrf, "action=role&username=fixture-reader&role=READER").status() == 200
+                && c.get("/search?q=fixture", promoted).status() == 401, "demotion revokes existing administrator access");
+        reader = checkedCookie(c.login("fixture-reader", NEW_PASSWORD, ""), SESSION, 28800);
+        check(c.post("/admin/accounts", admin, csrf, "action=disable&username=fixture-reader").status() == 200,
+                "administrator disables reader");
+        check(c.get("/session", reader).status() == 401, "disable revokes the active cookie");
+        check(c.login("fixture-reader", NEW_PASSWORD, "").body().equals(failure.body()), "disabled account uses generic failure");
+
+        check(c.send("POST", "/logout", admin, csrf, "", null).status() == 403, "logout requires Origin");
+        check(c.post("/logout", admin, "", null).status() == 403, "logout requires CSRF");
+        check(c.get("/logout", admin).status() == 405 && c.get("/session", admin).status() == 200, "GET cannot sign out");
+        var logout = c.post("/logout", admin, csrf, null);
+        check(checkedCookie(logout, SESSION, 0).isEmpty(), "logout clears cookie with matching attributes");
+        check(c.get("/session", admin).status() == 401, "logged-out cookie cannot be replayed");
+        check(!Files.readString(log).contains(admin), "runtime output does not contain the session token");
+
+        advance(running, log, 61);
+        for (int i = 0; i < 5; i++) {
+            check(c.login("fixture-admin", "wrong fixture password", "").status() == 401, "rejected login attempt " + (i + 1));
+        }
+        check(c.login("fixture-admin", ADMIN_PASSWORD, "").body().equals(failure.body()),
+                "throttle returns generic failure even for a correct credential");
+        advance(running, log, 61);
+        admin = checkedCookie(c.login("fixture-admin", ADMIN_PASSWORD, ""), SESSION, 28800);
+        Challenge expired = c.challenge();
+        advance(running, log, 1800);
+        check(c.get("/session", admin).status() == 401 && c.get("/search?q=fixture", admin).status() == 401, "idle expiry denies both session and data");
+        check(c.login(expired, "fixture-admin", ADMIN_PASSWORD, "", expired.csrf()).status() == 403, "pre-login challenge expires");
+        admin = checkedCookie(c.login("fixture-admin", ADMIN_PASSWORD, ""), SESSION, 28800);
+        for (int i = 0; i < 23; i++) {
+            advance(running, log, 1200);
+            if (c.get("/session", admin).status() != 200) { throw new AssertionError("Active session expired early"); }
+        }
+        advance(running, log, 1200);
+        check(c.get("/session", admin).status() == 401, "absolute expiry prevails despite activity");
+    }
+
+    private static void concurrentRequests(Client c, String admin, String reader) throws Exception {
+        try (var executor = Executors.newFixedThreadPool(6)) {
+            var calls = new ArrayList<java.util.concurrent.Future<Boolean>>();
+            for (int i = 0; i < 12; i++) {
+                boolean allowed = i % 2 == 0;
+                calls.add(executor.submit(() -> c.get("/document/text?name=fixture.txt", allowed ? admin : reader).status()
+                        == (allowed ? 200 : 403)));
+            }
+            for (var result : calls) {
+                if (!result.get(10, TimeUnit.SECONDS)) { throw new AssertionError("Concurrent request crossed its role boundary"); }
+            }
+            check(true, "concurrent admin and reader requests remain isolated");
+        }
+    }
+
+    private static String credentials(String user, String password) {
+        return "username=" + user + "&password=" + URLEncoder.encode(password, StandardCharsets.UTF_8);
+    }
+
+    private record Challenge(String cookie, String csrf) {}
+    private record Client(SSLContext trust, String bind, int port) {
+        String authority() { return bind + ":" + port; }
+        String origin() { return "Origin: https://" + authority() + "\r\n"; }
+        HttpsTransportTests.Response get(String route, String session) throws IOException {
+            return send("GET", route, session, "", "", null);
+        }
+        HttpsTransportTests.Response post(String route, String session, String csrf, String body) throws IOException {
+            return send("POST", route, session, csrf, origin() + (body == null ? "" : FORM), body);
+        }
+        Challenge challenge() throws IOException {
+            var response = send("POST", "/login/challenge", "", "", origin() + "X-IIT-Login: 1\r\n", null);
+            return new Challenge(checkedCookie(response, PRELOGIN, 120), csrf(response));
+        }
+        HttpsTransportTests.Response login(String user, String password, String session) throws IOException {
+            Challenge challenge = challenge();
+            return login(challenge, user, password, session, challenge.csrf());
+        }
+        HttpsTransportTests.Response login(Challenge challenge, String user, String password, String session, String proof)
+                throws IOException {
+            String cookies = "Cookie: " + PRELOGIN + "=" + challenge.cookie()
+                    + (session.isEmpty() ? "" : "; " + SESSION + "=" + session) + "\r\n";
+            return send("POST", "/login", "", proof, origin() + FORM + cookies, credentials(user, password));
+        }
+        HttpsTransportTests.Response send(String method, String route, String session, String csrf, String headers, String body)
+                throws IOException {
+            return HttpsTransportTests.request(trust, bind, port, bind, "TLSv1.3", method, route, authority(), headers
+                    + (session.isEmpty() ? "" : "Cookie: " + SESSION + "=" + session + "\r\n")
+                    + (csrf.isEmpty() ? "" : "X-IIT-CSRF: " + csrf + "\r\n"), body);
+        }
+    }
+
+    private static String csrf(HttpsTransportTests.Response response) {
+        var match = Pattern.compile("\"csrf\":\"([A-Za-z0-9_-]{43})\"").matcher(response.body());
+        if (!match.find()) { throw new AssertionError("Response did not carry a CSRF token"); }
+        return match.group(1);
+    }
+
+    private static String setting(HttpsTransportTests.Response response, String name) {
+        return response.headers().lines().filter(line -> line.regionMatches(true, 0, "Set-Cookie: ", 0, 12))
+                .map(line -> line.substring(12)).filter(line -> line.startsWith(name + "=")).findFirst().orElse(null);
+    }
+
+    private static String checkedCookie(HttpsTransportTests.Response response, String name, int age) {
+        String header = setting(response, name);
+        if (header == null || response.status() != 200 || !header.matches(Pattern.quote(name) + "="
+                + (age == 0 ? "" : "[A-Za-z0-9_-]{43}")
+                + Pattern.quote("; Secure; HttpOnly; Path=/; SameSite=Strict; Max-Age=" + age))) {
+            throw new AssertionError("Missing or unexpected secure cookie settings, HTTP " + response.status());
+        }
+        return header.substring(name.length() + 1, header.indexOf(';'));
+    }
+
+    private static Process child(Path directory, Path log, Map<String, String> config, String... arguments) throws IOException {
+        String separator = System.getProperty("path.separator");
+        String classpath = Arrays.stream(System.getProperty("java.class.path").split(Pattern.quote(separator)))
+                .map(entry -> Path.of(entry).toAbsolutePath().toString()).collect(Collectors.joining(separator));
+        String sqliteTemp = Path.of(System.getProperty("org.sqlite.tmpdir", System.getProperty("java.io.tmpdir")))
+                .toAbsolutePath().toString();
+        var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "--enable-native-access=ALL-UNNAMED", "-Dorg.sqlite.tmpdir=" + sqliteTemp,
+                "-cp", classpath, HttpsAuthorizationTests.class.getName()));
+        command.addAll(List.of(arguments));
+        var builder = new ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
+        builder.environment().keySet().removeIf(key -> key.startsWith("IIT_"));
+        builder.environment().putAll(config);
+        return builder.start();
+    }
+
+    private static void childMain(String[] args) throws Exception {
+        if (args[0].equals("uninitialized")) {
+            try (var unused = SearchServer.start(new String[]{"--managed"})) {
+                throw new AssertionError("Uninitialized installation started");
+            } catch (IOException refused) {
+                if (!refused.getClass().getSimpleName().equals("AccountStorageStartupException")) { throw refused; }
+                System.out.println("Uninitialized storage refused");
+            }
+        } else if (args[0].equals("lan-refused")) {
+            try (var unused = SearchServer.start(new String[]{"--managed-lan", args[1], args[2]})) {
+                throw new AssertionError("Legacy LAN started in authenticated mode");
+            } catch (IllegalArgumentException refused) {
+                if (!refused.getMessage().contains("without legacy LAN HTTP")) { throw refused; }
+                System.out.println("Legacy LAN refused");
+            }
+        } else {
+            AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-01-01T00:00:00Z"));
+            Clock clock = new Clock() {
+                public Instant instant() { return now.get(); }
+                public ZoneId getZone() { return ZoneOffset.UTC; }
+                public Clock withZone(ZoneId zone) { return Clock.fixed(now.get(), zone); }
+            };
+            try (var server = SearchServer.start(new String[]{"--managed"}, null, clock, SessionService.Policy.DEFAULT)) {
+                System.out.println("Authenticated fixture ready");
+                var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+                for (String line; (line = input.readLine()) != null;) {
+                    String[] parts = line.split(" ", 2);
+                    now.updateAndGet(value -> value.plusSeconds(Long.parseLong(parts[1])));
+                    System.out.println("Clock advanced " + parts[0]);
+                }
+            }
+            System.out.println("Authenticated fixture stopped");
+        }
+    }
+
+    private static int changeSequence;
+    private static void advance(Process process, Path log, int seconds) throws Exception {
+        int change = ++changeSequence;
+        process.getOutputStream().write((change + " " + seconds + "\n").getBytes(StandardCharsets.US_ASCII));
+        process.getOutputStream().flush();
+        await(process, log, "Clock advanced " + change);
+    }
+
+    private static void await(Process process, Path log, String message) throws Exception {
+        for (int i = 0; i < 120 && process.isAlive(); i++) {
+            if (Files.readAllLines(log).contains(message)) { return; }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("Fixture did not report " + message + "\n" + Files.readString(log));
+    }
+
+    private static int finish(Process process) throws Exception {
+        process.getOutputStream().close();
+        if (!process.waitFor(15, TimeUnit.SECONDS)) {
+            process.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
+            throw new AssertionError("Owned HTTPS integration process did not exit");
+        }
+        return process.exitValue();
+    }
+
+    private static void free(InetSocketAddress address, String description) throws IOException {
+        try (var socket = HttpsTransportTests.listening(address)) { check(socket.isBound(), description); }
+    }
+
+    private static void expectConnectionRefused(IoRequest action) throws IOException {
+        try {
+            action.run();
+            throw new AssertionError("HTTP collection listener is open");
+        } catch (java.net.ConnectException refused) {
+            check(true, "loopback HTTP collection requests cannot connect");
+        }
+    }
+
+    @FunctionalInterface private interface IoRequest { void run() throws IOException; }
+
+    private static void check(boolean condition, String description) {
+        if (!condition) { throw new AssertionError(description); }
+        passed++;
+    }
+}

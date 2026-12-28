@@ -372,30 +372,38 @@ public final class HttpsTransportTests {
         throw new AssertionError("Owned SearchServer did not become ready. " + Files.readString(log));
     }
 
-    private record Response(int status, String headers, String body, String protocol) {}
+    record Response(int status, String headers, String body, String protocol) {}
 
-    private static Response request(SSLContext context, String bind, int port, String serverName, String protocol,
+    static Response request(SSLContext context, String bind, int port, String serverName, String protocol,
                                     String method, String path, String authority, String headers) throws IOException {
+        return request(context, bind, port, serverName, protocol, method, path, authority, headers, null);
+    }
+
+    static Response request(SSLContext context, String bind, int port, String serverName, String protocol,
+                            String method, String path, String authority, String headers, String body) throws IOException {
         try (Socket connection = new Socket()) {
             connection.connect(new InetSocketAddress(bind, port), 2500);
             connection.setSoTimeout(2500);
-            if (context == null) { return exchange(connection, method, path, authority, headers, "HTTP"); }
+            if (context == null) { return exchange(connection, method, path, authority, headers, "HTTP", body); }
             try (SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket(connection, serverName, port, true)) {
                 SSLParameters params = socket.getSSLParameters();
                 params.setEndpointIdentificationAlgorithm("HTTPS");
                 params.setProtocols(new String[]{protocol});
                 socket.setSSLParameters(params);
                 socket.startHandshake();
-                return exchange(socket, method, path, authority, headers, socket.getSession().getProtocol());
+                return exchange(socket, method, path, authority, headers, socket.getSession().getProtocol(), body);
             }
         }
     }
 
     private static Response exchange(Socket socket, String method, String path, String authority, String headers,
-                                     String protocol) throws IOException {
+                                     String protocol, String body) throws IOException {
+        byte[] payload = body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8);
         String message = method + " " + path + " HTTP/1.1\r\nHost: " + authority + "\r\n"
-                + "Connection: close\r\n" + headers + "\r\n";
+                + "Connection: close\r\n" + headers
+                + (body == null ? "" : "Content-Length: " + payload.length + "\r\n") + "\r\n";
         socket.getOutputStream().write(message.getBytes(StandardCharsets.US_ASCII));
+        if (payload.length != 0) { socket.getOutputStream().write(payload); }
         String response = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         int boundary = response.indexOf("\r\n\r\n");
         if (boundary < 0 || !response.startsWith("HTTP/1.1 ")) { throw new IOException("No complete HTTP response."); }
@@ -403,9 +411,9 @@ public final class HttpsTransportTests {
                 response.substring(boundary + 4), protocol);
     }
 
-    private record Credentials(Path store, Path password) {}
+    record Credentials(Path store, Path password) {}
 
-    private static Map<String, String> configuration(String bind, int port, String host, Credentials credentials) {
+    static Map<String, String> configuration(String bind, int port, String host, Credentials credentials) {
         return Map.of("IIT_HTTPS_BIND", bind, "IIT_HTTPS_PORT", Integer.toString(port), "IIT_HTTPS_HOST", host,
                 "IIT_HTTPS_KEYSTORE", credentials.store().toString(), "IIT_HTTPS_PASSWORD_FILE", credentials.password().toString());
     }
@@ -416,7 +424,7 @@ public final class HttpsTransportTests {
         return copy;
     }
 
-    private static Path signedIdentity(Path root, Path password, String bind) throws Exception {
+    static Path signedIdentity(Path root, Path password, String bind) throws Exception {
         Path issuer = root.resolve("issuer.p12");
         keytool(issuer, password, "-genkeypair", "-alias", "issuer", "-keyalg", "EC", "-groupname", "secp256r1",
                 "-dname", "CN=Temporary IIT Transport CA", "-validity", "7",
@@ -465,7 +473,7 @@ public final class HttpsTransportTests {
         ownerOnly(store);
     }
 
-    private static SSLContext trust(Path file, Path password, String alias) throws Exception {
+    static SSLContext trust(Path file, Path password, String alias) throws Exception {
         char[] pass = Files.readString(password).stripTrailing().toCharArray();
         Certificate certificate;
         try {
@@ -492,7 +500,7 @@ public final class HttpsTransportTests {
         ownerOnly(file);
     }
 
-    private static Path secret(Path file, String value) throws IOException {
+    static Path secret(Path file, String value) throws IOException {
         writeSecret(file, value.getBytes(StandardCharsets.UTF_8));
         return file;
     }
@@ -508,7 +516,7 @@ public final class HttpsTransportTests {
         }
     }
 
-    private static String testAddress() throws IOException {
+    static String testAddress() throws IOException {
         String configured = System.getenv("IIT_LAN_TEST_ADDRESS");
         if (configured != null) { return LanAccess.bindPrivate(configured, 443).socket().getAddress().getHostAddress(); }
         for (NetworkInterface adapter : NetworkInterface.networkInterfaces().toList()) {
@@ -527,13 +535,13 @@ public final class HttpsTransportTests {
         return Path.of(System.getProperty("java.home"), "bin", name).toString();
     }
 
-    private static int freePort(String bind) throws IOException {
+    static int freePort(String bind) throws IOException {
         try (ServerSocket socket = listening(new InetSocketAddress(bind, 0))) {
             return socket.getLocalPort();
         }
     }
 
-    private static ServerSocket listening(InetSocketAddress address) throws IOException {
+    static ServerSocket listening(InetSocketAddress address) throws IOException {
         var socket = new ServerSocket();
         try {
             socket.bind(address);

@@ -7,7 +7,7 @@ Use **Not Started**, **In Progress**, **Completed**, **Blocked** and **Deferred*
 | Phase 9D managed categories, tags and compatibility | R01–R03, R05, R12 | Completed | Phase 9D and Phase 9D.1 evidence in verification record | Completed for the student-operated Phase 9D build |
 | Phase 9D filtering, rename and dashboard | R04, R12–R14 | Completed | Completed for Phase 9D | Completed for the student-operated Phase 9D build |
 | Six explicit modes, English UI with bilingual search, retained capacity | R15, R17, R20 | Completed | Completed through Phase 9D | Not Started for final build |
-| Phase 9E accounts, reader provisioning, roles, visibility, authenticated HTTPS LAN | R06–R12, R19 | In Progress. Phase 9E.1 and 9E.2 Java foundation and Phase 9E.3 HTTPS readiness implemented | Local account and HTTPS transport checks. End-to-end authorization and physical HTTPS acceptance pending | Not Started |
+| Phase 9E accounts, reader provisioning, roles, visibility, authenticated HTTPS LAN | R06–R12, R19 | In Progress. Foundation, HTTPS transport, browser sign-in, and administrator authorization implemented. Reader visibility is pending. | Local account, TLS, HTTP authorization and browser model checks. Physical HTTPS acceptance pending. | Not Started |
 | Phase 10A polished interface and feasible original previews | R16, R18 | Not Started | Not Started | Not Started |
 | Phase 10B physical LAN and full authorization acceptance | R10–R11, R19, R21 | Not Started | Not Started | Not Started |
 | Phase 10C reproducible delivery and release | R22 | Not Started | Not Started | Not Started |

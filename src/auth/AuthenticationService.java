@@ -41,6 +41,10 @@ public final class AuthenticationService {
 
     /** The caller owns the password buffer and should clear it when finished. */
     public Optional<String> login(String username, char[] password) throws IOException {
+        return loginReplacing(username, password, null);
+    }
+
+    public Optional<String> loginReplacing(String username, char[] password, String previousSession) throws IOException {
         String normalized;
         try {
             normalized = Usernames.normalize(username);
@@ -58,7 +62,7 @@ public final class AuthenticationService {
             String hash = stored != null && stored.account().enabled() ? stored.hash() : dummyHash;
             boolean verified = passwords.verify(password, hash);
             return verified && stored != null && stored.account().enabled()
-                    ? sessions.issue(stored.account()) : Optional.empty();
+                    ? sessions.issue(stored.account(), previousSession) : Optional.empty();
         } catch (PasswordHasher.BusyException busy) {
             return Optional.empty();
         }

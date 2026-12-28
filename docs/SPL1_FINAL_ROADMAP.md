@@ -19,7 +19,7 @@ The historical midterm feedback is student-reported. The student separately repo
 | Phase 10C | Final regression, reproducible delivery and academic release | Verify the packaged launcher and setup, freeze the tested academic release and reconcile all acceptance records. |
 | Final assessment | Presentation, viva and skill examination | Rehearse the primary workflow, prepare supporting demonstrations and explain architecture, OOP, algorithms, complexity and evidence. |
 
-Phase 9E is in progress. Phase 9E.1 and 9E.2 implement the SQLite and Argon2id foundation. Phase 9E.3 verifies certificate handling and a readiness-only HTTPS listener. Phase 9E.4 should define and implement the HTTPS-only authentication and session boundary before enabling collection access. Role enforcement, document visibility and physical multi-device certificate acceptance remain pending. [Phase 9E record](PHASE_9E_AUTH_FOUNDATION.md)
+Phase 9E is in progress. Phase 9E.1 and 9E.2 implement the SQLite and Argon2id foundation. Phase 9E.3 verifies certificate handling and HTTPS readiness. Phase 9E.4 integrates HTTPS sign-in and administrator-only collection access. Phase 9E.5 covers document visibility, reader retrieval, and consistency across direct document routes and metadata. Physical multi-device certificate acceptance remains in Phase 10B. [Phase 9E record](PHASE_9E_AUTH_FOUNDATION.md)
 
 Phase 10A refines the approved professional interface with these specific interactions:
 

@@ -6,4 +6,4 @@ Use JDK 25 `HttpsServer` and JSSE with one externally provisioned PKCS12 identit
 
 Set `SSLParameters` to TLS 1.3 and TLS 1.2 and select AEAD suites from the JVM defaults. TLS 1.2 uses ephemeral ECDH with RSA or ECDSA authentication. Use the existing server lifecycle with a dedicated four-worker bounded queue. Handlers become available after all requested listeners start. [OWASP transport guidance](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html)
 
-Register only `GET /ready` on the HTTPS listener. The handler has no reference to a search engine, collection, or account service. The existing loopback Manager and opt-in HTTP LAN reader retain their existing access checks. A subsequent stage must integrate application authentication and authorization on HTTPS.
+Phase 9E.3 registers only `GET /ready` in readiness-only mode. The loopback Manager and opt-in HTTP LAN reader retain their existing access checks in that mode. Phase 9E.4 adds a separate authenticated mode with an exclusive HTTPS listener. [HTTPS session authorization](0007-https-session-authorization.md)

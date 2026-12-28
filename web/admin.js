@@ -10,6 +10,8 @@
     const refreshButton = byId("refresh-documents"), recovery = byId("recovery-panel"), acknowledge = byId("acknowledge-recovery");
     const replacementPanel = byId("replacement-panel"), targetLabel = byId("replacement-target");
     const collection = DocumentUi.mode(document.body.dataset.collectionMode);
+    const accountMode = document.body.dataset.httpsAuth === "true";
+    const managerRequest = (path, options) => accountMode ? window.IitAuth.request(path, options) : fetch(path, options);
     const choices = (collection.doc ? "TXT, PDF, DOCX or DOC" : collection.mixed ? "TXT, PDF or DOCX" : "TXT")
         + (collection.ocr ? ", PNG or JPEG" : "");
     const MAX_QUEUE_FILES = 25;
@@ -63,12 +65,12 @@
         status.dataset.state = state;
     }
     function controls() {
-        access.hidden = unlocked;
+        access.hidden = accountMode || unlocked;
         workspace.hidden = !unlocked;
         workspace.setAttribute("aria-busy", String(busy));
         tokenInput.disabled = busy || !collection.managed;
         unlockButton.disabled = busy || !collection.managed;
-        lockButton.hidden = token === null;
+        lockButton.hidden = accountMode || token === null;
         lockButton.textContent = unlocked ? "Lock administration" : "Cancel unlock";
         refreshButton.disabled = busy || !unlocked || batch !== null;
         const blocked = !collection.managed || busy || !unlocked || !inventoryReady || uncertain || bijoySession !== null || batch !== null;
@@ -149,7 +151,7 @@
         cancelReplacement();
         controls();
         message(uncertain ? text + " The last change needs checking after you unlock." : text);
-        if (focus) { tokenInput.focus(); }
+        if (focus && !accountMode) { tokenInput.focus(); }
     }
     function begin(text) {
         busy = true;
@@ -236,7 +238,7 @@
             options.headers["Content-Type"] = supportedFormat(filename).mime;
             options.body = file; // File/Blob bytes go directly to fetch, without text conversion.
         }
-        const response = await fetch(url, options);
+        const response = await managerRequest(url, options);
         if (!response.ok) { throw new HttpFailure(response.status, null, false, response.headers.get("X-Document-Rejection")); }
         if (response.status !== (method === "POST" ? 201 : 200)
                 || response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
@@ -356,7 +358,7 @@
         pendingMutation = true;
         let confirmed = "";
         try {
-            const response = await fetch("/admin/organization", { method: "POST",
+            const response = await managerRequest("/admin/organization", { method: "POST",
                 headers: { Authorization: "Bearer " + token }, body, cache: "no-store",
                 credentials: "omit", redirect: "error", signal: controller.signal });
             if (operation.id !== generation) { return; }
@@ -625,8 +627,8 @@
         let cancellation;
         const operation = discoveryReservation;
         discoveryReservation = null;
-        if (operation && token) {
-            cancellation = fetch("/admin/bijoy/discovery", { method: "DELETE", signal, headers: {
+        if (operation && (token || accountMode)) {
+            cancellation = managerRequest("/admin/bijoy/discovery", { method: "DELETE", signal, headers: {
                 Authorization: "Bearer " + token, "Content-Type": "application/x-www-form-urlencoded"
             }, body: "session=" + operation, cache: "no-store", credentials: "omit", redirect: "error" });
         }
@@ -640,8 +642,8 @@
         groupPage = 0;
         setAdvanced(false);
         selectionChanged();
-        if (id && token) {
-            cancellation = fetch("/admin/bijoy/session", { method: "DELETE", signal, headers: {
+        if (id && (token || accountMode)) {
+            cancellation = managerRequest("/admin/bijoy/session", { method: "DELETE", signal, headers: {
                 Authorization: "Bearer " + token, "Content-Type": "application/x-www-form-urlencoded"
             }, body: "session=" + id, cache: "no-store", credentials: "omit", redirect: "error" });
         }
@@ -669,21 +671,21 @@
         let reservation;
         try {
             // Read a late ticket even after locking so that its reservation can be released.
-            const reserved = await fetch("/admin/bijoy/reservation", { method: "POST",
+            const reserved = await managerRequest("/admin/bijoy/reservation", { method: "POST",
                 headers: { Authorization: "Bearer " + credential }, cache: "no-store", credentials: "omit", redirect: "error" });
             if (!reserved.ok) { throw new HttpFailure(reserved.status); }
             const ticket = await reserved.json();
             if (!ticket || !/^[0-9a-f]{64}$/.test(ticket.operation)) { throw new Error("Invalid reservation"); }
             reservation = ticket.operation;
             if (operation.id !== generation) {
-                fetch("/admin/bijoy/discovery", { method: "DELETE", headers: {
+                managerRequest("/admin/bijoy/discovery", { method: "DELETE", headers: {
                     Authorization: "Bearer " + credential, "Content-Type": "application/x-www-form-urlencoded"
                 }, body: "session=" + reservation, cache: "no-store", credentials: "omit", redirect: "error" }).catch(() => {});
                 return;
             }
             discoveryReservation = reservation;
             const query = new URLSearchParams({ name, operation: replace ? "replace" : "add" });
-            const response = await fetch("/admin/bijoy/discover?" + query, { method: "POST",
+            const response = await managerRequest("/admin/bijoy/discover?" + query, { method: "POST",
                 headers: { Authorization: "Bearer " + token, "Content-Type": supportedFormat(name).mime,
                     "X-Bijoy-Operation": reservation },
                 body: file, signal: controller.signal, cache: "no-store", credentials: "omit", redirect: "error" });
@@ -772,7 +774,7 @@
             if (entry) { setQueueState(entry, "Processing", "Saving reviewed document."); renderQueue(); }
         }
         try {
-            const response = await fetch("/admin/bijoy/" + action, { method: "POST", headers: {
+            const response = await managerRequest("/admin/bijoy/" + action, { method: "POST", headers: {
                 Authorization: "Bearer " + token, "Content-Type": "application/x-www-form-urlencoded"
             }, body: body.toString(), signal: controller.signal, cache: "no-store", credentials: "omit", redirect: "error" });
             if (!response.ok) { throw new HttpFailure(response.status, null, false, response.headers.get("X-Document-Rejection")); }
@@ -921,15 +923,15 @@
     });
     byId("rename-document").addEventListener("click", () => saveOrganization("rename-document",
         { name: byId("organization-document").value, target: byId("rename-target").value }));
-    byId("unlock-form").addEventListener("submit", async event => {
-        event.preventDefault();
+    async function unlock(event) {
+        event?.preventDefault();
         if (!collection.managed || busy || unlocked) { return; }
-        if (!/^[A-Za-z0-9_-]{32,256}$/.test(tokenInput.value)) {
+        if (!accountMode && !/^[A-Za-z0-9_-]{32,256}$/.test(tokenInput.value)) {
             tokenInput.value = "";
             message("Enter the configured 32–256 character administrator token using letters, digits, underscores or hyphens.", "error");
             return;
         }
-        token = tokenInput.value;
+        if (!accountMode) { token = tokenInput.value; }
         tokenInput.value = "";
         const operation = begin("Verifying administrator access…");
         try {
@@ -939,12 +941,16 @@
             render(data);
             message(uncertain ? "Unlocked. Check the interrupted change before submitting another." : "Unlocked. Your managed collection is ready.", uncertain ? "warning" : "success");
         } catch (error) {
-            if (operation.id === generation) { lock("Unable to unlock. Check the token, server and exact local application address, then try again."); }
+            if (operation.id === generation) {
+                lock(accountMode ? "Unable to open the manager. Check your session and try again."
+                    : "Unable to unlock. Check the token, server and exact local application address, then try again.");
+            }
         } finally {
             finish(operation);
             if (operation.id === generation && unlocked) { refreshButton.focus(); }
         }
-    });
+    }
+    byId("unlock-form").addEventListener("submit", unlock);
     byId("upload-form").addEventListener("submit", async event => {
         event.preventDefault();
         if (!canChange()) { return; }
@@ -1080,4 +1086,5 @@
     window.addEventListener("pagehide", () => lock("Administration locked after leaving the page.", false));
     lock(collection.managed ? "Unlock to manage this server's document collection."
         : "Administration is unavailable because the server mode could not be verified.", false);
+    if (accountMode) { void unlock(); }
 })();

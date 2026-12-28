@@ -11,14 +11,24 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
-/** Local administration only. The token belongs in the environment, never a URL or web asset. */
+/** Document operations behind either the loopback bearer gate or the HTTPS authorization gate. */
 final class AdminDocumentHandler implements HttpHandler {
     private static final int PREVIEW_RESPONSE_LIMIT = 4 * 1024 * 1024;
     private static final int DISCOVERY_RESPONSE_LIMIT = 256 * 1024;
     private static final int DISCOVERY_EXCERPT_CODE_POINTS = 64;
     private static final String ORIGIN = "http://127.0.0.1:8080";
     private static final String ALLOW = "GET, POST, PUT, DELETE";
+    static final Map<String, List<String>> ROUTES = Map.of(
+            "/admin/documents", List.of("GET", "POST", "PUT", "DELETE"),
+            OrganizationHttp.ROUTE, List.of("POST"),
+            "/admin/bijoy/reservation", List.of("POST"),
+            "/admin/bijoy/discovery", List.of("DELETE"),
+            "/admin/bijoy/discover", List.of("POST"),
+            "/admin/bijoy/preview", List.of("POST"),
+            "/admin/bijoy/commit", List.of("POST"),
+            "/admin/bijoy/session", List.of("DELETE"));
     private final DocumentStore store;
     private final byte[] tokenHash;
     private final BijoyAdminSession bijoy;
@@ -28,10 +38,22 @@ final class AdminDocumentHandler implements HttpHandler {
     }
 
     AdminDocumentHandler(DocumentStore store, String token, LegacyDocAdapter worker) {
-        validateToken(token);
+        this(store, digestValidated(token), worker);
+    }
+
+    private AdminDocumentHandler(DocumentStore store, byte[] tokenHash, LegacyDocAdapter worker) {
         this.store = store;
-        tokenHash = digest(token);
+        this.tokenHash = tokenHash;
         bijoy = new BijoyAdminSession(store, worker);
+    }
+
+    static AdminDocumentHandler forHttps(DocumentStore store, LegacyDocAdapter worker) {
+        return new AdminDocumentHandler(store, (byte[]) null, worker);
+    }
+
+    private static byte[] digestValidated(String token) {
+        validateToken(token);
+        return digest(token);
     }
 
     // Use a randomly generated URL-safe token of at least 32 characters.
@@ -47,8 +69,7 @@ final class AdminDocumentHandler implements HttpHandler {
         exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
         try {
             String path = exchange.getRequestURI().getRawPath();
-            if (!List.of("/admin/documents", OrganizationHttp.ROUTE, "/admin/bijoy/reservation", "/admin/bijoy/discovery", "/admin/bijoy/discover", "/admin/bijoy/preview",
-                    "/admin/bijoy/commit", "/admin/bijoy/session").contains(path)) {
+            if (!ROUTES.containsKey(path)) {
                 error(exchange, 404, "Unknown route.");
                 return;
             }
@@ -58,7 +79,7 @@ final class AdminDocumentHandler implements HttpHandler {
                 error(exchange, 403, "Local access required.");
                 return;
             }
-            if (!authorized(exchange)) {
+            if (tokenHash == null || !authorized(exchange)) {
                 exchange.getResponseHeaders().set("WWW-Authenticate", "Bearer realm=\"document-admin\"");
                 error(exchange, 401, "Administrator authorization required.");
                 return;
@@ -74,84 +95,90 @@ final class AdminDocumentHandler implements HttpHandler {
                 error(exchange, 405, "Method is not allowed.");
                 return;
             }
-            if (OrganizationHttp.ROUTE.equals(path)) {
-                OrganizationHttp.mutate(exchange, store);
-                return;
-            }
-            if (!"/admin/documents".equals(path)) {
-                handleBijoy(exchange, path, method);
-                return;
-            }
-            int responseCode = 200;
-            String response;
-            try (InputStream body = exchange.getRequestBody()) {
-                if ("GET".equals(method)) {
-                    String query = exchange.getRequestURI().getRawQuery();
-                    if ((query != null && !query.equals("organization=1")) || body.read() != -1) {
-                        throw new IllegalArgumentException();
-                    }
-                    response = query != null ? OrganizationHttp.inventory(store.organizationInventory())
-                            : "{\"documents\":[" + String.join(",", store.listDocumentNames().stream()
-                                    .map(SearchServer::jsonString).toList()) + "]}";
-                } else {
-                    String name = SearchServer.parseDocumentName(exchange.getRequestURI().getRawQuery());
-                    if ("DELETE".equals(method)) {
-                        if (body.read() != -1) { throw new IllegalArgumentException(); }
-                        store.delete(name);
-                    } else {
-                        boolean mixed = store.admitsMixedFormats();
-                        DocumentFormat format = mixed ? store.validateFilename(name) : DocumentFormat.TXT;
-                        if (!supportedContentType(singleHeader(exchange, "Content-Type"), format)
-                                || (exchange.getRequestHeaders().containsKey("Content-Encoding")
-                                && !"identity".equalsIgnoreCase(singleHeader(exchange, "Content-Encoding")))) {
-                            error(exchange, 415, mixed ? "Use the media type for the requested document format and identity encoding."
-                                    : "Use raw text/plain UTF-8 content.");
-                            return;
-                        }
-                        int limit = store.maxDocumentBytes(format);
-                        checkContentLength(exchange, limit);
-                        var upload = new BoundedBody(body, limit);
-                        if ("POST".equals(method)) { store.add(name, upload); }
-                        else { store.replace(name, upload); }
-                    }
-                    String status = "POST".equals(method) ? "created" : "PUT".equals(method) ? "replaced" : "deleted";
-                    responseCode = "POST".equals(method) ? 201 : 200;
-                    response = "{\"status\":" + SearchServer.jsonString(status)
-                            + ",\"filename\":" + SearchServer.jsonString(name) + "}";
-                }
-            } catch (BodyTooLarge oversized) {
-                documentRejection(exchange, 413, "upload-size", "Document exceeds the byte limit.");
-                return;
-            } catch (DocumentStore.CollectionLimitException limit) {
-                error(exchange, 413, "Managed collection resource limit exceeded.");
-                return;
-            } catch (DocumentExtractionException extraction) {
-                extractionError(exchange, extraction.reason());
-                return;
-            } catch (MalformedBody malformed) {
-                error(exchange, 400, "Invalid request body.");
-                return;
-            } catch (FileAlreadyExistsException duplicate) {
-                error(exchange, 409, "Document name conflicts with an existing document.");
-                return;
-            } catch (NoSuchFileException missing) {
-                error(exchange, 404, "Document not found.");
-                return;
-            } catch (IllegalArgumentException invalid) {
-                error(exchange, 400, "Invalid document request.");
-                return;
-            } catch (IOException unavailable) {
-                error(exchange, 503, "Managed storage is unavailable; reconciliation may be required.");
-                return;
-            } catch (RuntimeException unexpected) {
-                error(exchange, 500, "Document operation failed.");
-                return;
-            }
-            // A disconnected response must not be mistaken for a failed storage transaction.
-            SearchServer.sendJson(exchange, responseCode, response);
+            handleAuthorized(exchange);
         } finally {
             exchange.close();
         }
+    }
+
+    void handleAuthorized(HttpExchange exchange) throws IOException {
+        String path = exchange.getRequestURI().getRawPath();
+        String method = exchange.getRequestMethod();
+        if (OrganizationHttp.ROUTE.equals(path)) {
+            OrganizationHttp.mutate(exchange, store);
+            return;
+        }
+        if (!"/admin/documents".equals(path)) {
+            handleBijoy(exchange, path, method);
+            return;
+        }
+        int responseCode = 200;
+        String response;
+        try (InputStream body = exchange.getRequestBody()) {
+            if ("GET".equals(method)) {
+                String query = exchange.getRequestURI().getRawQuery();
+                if ((query != null && !query.equals("organization=1")) || body.read() != -1) {
+                    throw new IllegalArgumentException();
+                }
+                response = query != null ? OrganizationHttp.inventory(store.organizationInventory())
+                        : "{\"documents\":[" + String.join(",", store.listDocumentNames().stream()
+                                .map(SearchServer::jsonString).toList()) + "]}";
+            } else {
+                String name = SearchServer.parseDocumentName(exchange.getRequestURI().getRawQuery());
+                if ("DELETE".equals(method)) {
+                    if (body.read() != -1) { throw new IllegalArgumentException(); }
+                    store.delete(name);
+                } else {
+                    boolean mixed = store.admitsMixedFormats();
+                    DocumentFormat format = mixed ? store.validateFilename(name) : DocumentFormat.TXT;
+                    if (!supportedContentType(singleHeader(exchange, "Content-Type"), format)
+                            || (exchange.getRequestHeaders().containsKey("Content-Encoding")
+                            && !"identity".equalsIgnoreCase(singleHeader(exchange, "Content-Encoding")))) {
+                        error(exchange, 415, mixed ? "Use the media type for the requested document format and identity encoding."
+                                : "Use raw text/plain UTF-8 content.");
+                        return;
+                    }
+                    int limit = store.maxDocumentBytes(format);
+                    checkContentLength(exchange, limit);
+                    var upload = new BoundedBody(body, limit);
+                    if ("POST".equals(method)) { store.add(name, upload); }
+                    else { store.replace(name, upload); }
+                }
+                String status = "POST".equals(method) ? "created" : "PUT".equals(method) ? "replaced" : "deleted";
+                responseCode = "POST".equals(method) ? 201 : 200;
+                response = "{\"status\":" + SearchServer.jsonString(status)
+                        + ",\"filename\":" + SearchServer.jsonString(name) + "}";
+            }
+        } catch (BodyTooLarge oversized) {
+            documentRejection(exchange, 413, "upload-size", "Document exceeds the byte limit.");
+            return;
+        } catch (DocumentStore.CollectionLimitException limit) {
+            error(exchange, 413, "Managed collection resource limit exceeded.");
+            return;
+        } catch (DocumentExtractionException extraction) {
+            extractionError(exchange, extraction.reason());
+            return;
+        } catch (MalformedBody malformed) {
+            error(exchange, 400, "Invalid request body.");
+            return;
+        } catch (FileAlreadyExistsException duplicate) {
+            error(exchange, 409, "Document name conflicts with an existing document.");
+            return;
+        } catch (NoSuchFileException missing) {
+            error(exchange, 404, "Document not found.");
+            return;
+        } catch (IllegalArgumentException invalid) {
+            error(exchange, 400, "Invalid document request.");
+            return;
+        } catch (IOException unavailable) {
+            error(exchange, 503, "Managed storage is unavailable; reconciliation may be required.");
+            return;
+        } catch (RuntimeException unexpected) {
+            error(exchange, 500, "Document operation failed.");
+            return;
+        }
+        // A disconnected response must not be mistaken for a failed storage transaction.
+        SearchServer.sendJson(exchange, responseCode, response);
     }
 
     void close() throws IOException { bijoy.close(); }

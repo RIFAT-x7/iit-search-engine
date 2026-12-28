@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sign in — IIT Search Engine</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/auth.js" defer></script>
+</head>
+<body>
+    <main class="shell">
+        <h1>IIT Search Engine</h1>
+        <p id="auth-status" role="status" aria-live="polite"></p>
+        <form id="signin-form" action="/login" method="post" hidden>
+            <label for="account-username">Username</label>
+            <input id="account-username" autocomplete="username" maxlength="32" required>
+            <label for="account-password">Password</label>
+            <input id="account-password" type="password" autocomplete="current-password" maxlength="256" required>
+            <button type="submit">Sign in</button>
+        </form>
+        <section id="account-session" hidden>
+            <p id="session-identity"></p>
+            <nav id="administrator-navigation" aria-label="Collection" hidden>
+                <a href="/search.html">Search collection</a>
+                <a href="/admin.html">Document Manager</a>
+            </nav>
+            <button id="signout" type="button">Sign out</button>
+        </section>
+        <noscript>Enable JavaScript to sign in.</noscript>
+    </main>
+</body>
+</html>

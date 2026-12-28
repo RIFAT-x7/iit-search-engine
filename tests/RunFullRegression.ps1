@@ -93,6 +93,10 @@ try {
         Write-Host 'Java suite HttpsTransportTests'
         & $java "-Djava.io.tmpdir=$temp" -cp $testPath HttpsTransportTests
         if ($LASTEXITCODE -ne 0) { throw 'Java suite failed: HttpsTransportTests' }
+        Write-Host 'Java suite HttpsAuthorizationTests'
+        & $java --enable-native-access=ALL-UNNAMED "-Djava.io.tmpdir=$temp" "-Dorg.sqlite.tmpdir=$target" `
+            -cp $testPath HttpsAuthorizationTests
+        if ($LASTEXITCODE -ne 0) { throw 'Java suite failed: HttpsAuthorizationTests' }
     } else {
         Write-Host 'SKIP: HTTPS transport integration (IIT_LAN_TEST_ADDRESS is not configured).'
     }
@@ -113,12 +117,12 @@ try {
     if ([Environment]::GetEnvironmentVariables('Process').Contains('IIT_LAN_TEST_ADDRESS')) { Assert-FreePort }
     & (Join-Path $PSScriptRoot 'StartClassicalRetrievalAcceptance.ps1') -SmokeTest -TestClassPath $testPath
 
-    foreach ($asset in 'web/app.js', 'web/highlight.js', 'web/document-ui.js', 'web/reader.js', 'web/admin.js',
-            'tests/BrowserClientTests.js', 'tests/HighlightPresentationTests.js', 'tests/AdminBrowserTests.js') {
+    foreach ($asset in 'web/app.js', 'web/highlight.js', 'web/document-ui.js', 'web/reader.js', 'web/admin.js', 'web/auth.js',
+            'tests/BrowserClientTests.js', 'tests/HighlightPresentationTests.js', 'tests/AdminBrowserTests.js', 'tests/AuthBrowserTests.js') {
         & $node --check $asset
         if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed: $asset" }
     }
-    foreach ($suite in 'BrowserClientTests.js', 'HighlightPresentationTests.js', 'AdminBrowserTests.js') {
+    foreach ($suite in 'BrowserClientTests.js', 'HighlightPresentationTests.js', 'AdminBrowserTests.js', 'AuthBrowserTests.js') {
         Write-Host "Node suite $suite"
         & $node (Join-Path $PSScriptRoot $suite)
         if ($LASTEXITCODE -ne 0) { throw "Node suite failed: $suite" }

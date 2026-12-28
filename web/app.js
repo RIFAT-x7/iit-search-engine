@@ -1,3 +1,5 @@
+const collectionRequest = (path, options) => globalThis.IitAuth?.request(path, options) ?? fetch(path, options);
+
 const form = document.getElementById("search-form");
 const queryInput = document.getElementById("query");
 const submitButton = form.querySelector('button[type="submit"]');
@@ -39,7 +41,7 @@ function isRanked(mode) {
 
 async function loadPreview(container, filename, query, mode, requestId, signal, matchedTerms) {
     try {
-        const response = await fetch("/document/text?" + new URLSearchParams({ name: filename }), { signal });
+        const response = await collectionRequest("/document/text?" + new URLSearchParams({ name: filename }), { signal });
         const text = await DocumentUi.canonicalText(response);
         if (requestId !== latestRequestId || signal.aborted) { return; }
         const matches = HighlightPresentation.usesMatchedTerms(mode)
@@ -240,7 +242,7 @@ if (searchCategory && (collection.managed || document.body.dataset.collectionMod
     document.getElementById("category-controls").hidden = false;
     void (async () => {
         try {
-            const response = await fetch("/categories", { cache: "no-store" });
+            const response = await collectionRequest("/categories", { cache: "no-store" });
             if (!response.ok) { throw new Error("Categories unavailable"); }
             const data = await response.json();
             for (const category of data.categories) {
@@ -291,7 +293,7 @@ form.addEventListener("submit", async (event) => {
     activeRequest = new AbortController();
     const controller = activeRequest;
     try {
-        const response = await fetch("/search?" + parameters.toString(), { signal: controller.signal });
+        const response = await collectionRequest("/search?" + parameters.toString(), { signal: controller.signal });
         const data = await response.json();
         if (requestId !== latestRequestId) {
             return;

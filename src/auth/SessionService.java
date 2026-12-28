@@ -30,8 +30,11 @@ public final class SessionService {
         }
     }
 
-    private record Session(UUID accountId, long revision, Instant created, Instant lastUsed) {}
+    private record Session(UUID accountId, long revision, Instant created, Instant lastUsed, String csrf) {}
     private record NewToken(String value, String verifier) {}
+    public record SessionView(Account account, String csrf, boolean csrfAccepted) {
+        @Override public String toString() { return "SessionView[account=" + account + "]"; }
+    }
 
     private static final int TOKEN_BYTES = 32;
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
@@ -54,6 +57,10 @@ public final class SessionService {
     }
 
     synchronized Optional<String> issue(Account authenticated) throws IOException {
+        return issue(authenticated, null);
+    }
+
+    synchronized Optional<String> issue(Account authenticated, String replacedToken) throws IOException {
         Instant now = now();
         sweep(now);
         Account current = store.findById(authenticated.id());
@@ -62,24 +69,48 @@ public final class SessionService {
         }
         sessions.values().removeIf(session -> session.accountId().equals(current.id())
                 && session.revision() != current.revision());
-        if (sessions.size() >= policy.total() || sessions.values().stream()
-                .filter(session -> session.accountId().equals(current.id())).count() >= policy.perAccount()) {
+        String replaced = verifier(replacedToken);
+        Session previous = sessions.get(replaced);
+        long occupied = sessions.values().stream().filter(session -> session.accountId().equals(current.id())).count();
+        if (previous != null && previous.accountId().equals(current.id())) { occupied--; }
+        if (sessions.size() - (previous == null ? 0 : 1) >= policy.total() || occupied >= policy.perAccount()) {
             return Optional.empty();
         }
         NewToken token = newToken();
-        sessions.put(token.verifier(), new Session(current.id(), current.revision(), now, now));
+        sessions.remove(replaced);
+        sessions.put(token.verifier(), new Session(current.id(), current.revision(), now, now, csrfToken()));
         return Optional.of(token.value());
     }
 
-    public synchronized Optional<Account> validate(String token) throws IOException {
+    public Optional<Account> validate(String token) throws IOException {
+        return inspect(token, null, false).map(SessionView::account);
+    }
+
+    public synchronized Optional<SessionView> inspect(String token, String csrf, boolean csrfRequired) throws IOException {
         String verifier = verifier(token);
         Instant now = now();
         Account account = verify(verifier, now);
-        if (account != null) {
-            Session session = sessions.get(verifier);
-            sessions.put(verifier, new Session(session.accountId(), session.revision(), session.created(), now));
+        if (account == null) { return Optional.empty(); }
+        Session session = sessions.get(verifier);
+        boolean csrfAccepted = !csrfRequired || matchesCsrf(session.csrf(), csrf);
+        if (csrfAccepted) {
+            sessions.put(verifier, new Session(session.accountId(), session.revision(), session.created(), now, session.csrf()));
         }
-        return Optional.ofNullable(account);
+        return Optional.of(new SessionView(account, session.csrf(), csrfAccepted));
+    }
+
+    public long absoluteSeconds() { return policy.absolute().toSeconds(); }
+
+    public static boolean matchesCsrf(String expected, String supplied) {
+        return supplied != null && supplied.matches("[A-Za-z0-9_-]{43}")
+                && MessageDigest.isEqual(expected.getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+                        supplied.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+    }
+
+    private String csrfToken() {
+        byte[] bytes = new byte[TOKEN_BYTES];
+        random.nextBytes(bytes);
+        return ENCODER.encodeToString(bytes);
     }
 
     public synchronized Optional<String> rotate(String token) throws IOException {
@@ -90,7 +121,7 @@ public final class SessionService {
         }
         NewToken next = newToken();
         Session previous = sessions.remove(verifier);
-        sessions.put(next.verifier(), new Session(previous.accountId(), previous.revision(), previous.created(), now));
+        sessions.put(next.verifier(), new Session(previous.accountId(), previous.revision(), previous.created(), now, csrfToken()));
         return Optional.of(next.value());
     }
 
